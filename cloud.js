@@ -4,9 +4,10 @@
 // Без supabase-js: POST /rest/v1/rpc/minimum_* с publishable-ключом в заголовке apikey (роль anon).
 // Все проверки — в функциях базы (supabase/friends.sql): таблицы снаружи не видны вовсе.
 
-import { logicalDate } from './domain.js';
+import { logicalDate, addDays } from './domain.js';
 import { shareOf, deviceZone } from './share.js';
 import { createDoc } from './store.js';
+import { logRows, LOG_RECENT, LOG_BATCH } from './log.js';
 
 // Проект Supabase. Адрес и publishable-ключ публичны по замыслу: данные защищают функции базы, не ключ.
 // Пусто — «Друзей» в приложении нет. Secret-ключ (sb_secret_…) сюда не попадает никогда.
@@ -15,13 +16,15 @@ export const SUPABASE_KEY = 'sb_publishable_tSJvd-I_bXATaaYT2xYBdw_074BGarN';
 
 export const CLOUD_KEY = 'minimum.cloud';
 export const CACHE_KEY = 'minimum.cloud-cache';
+export const DAILY_KEY = 'minimum.daily'; // дневник для Daily (v63): что уже ушло на сервер
+const DAILY_RECHECK = 864e5; // дневник выключен на сервере — спрашиваем снова не чаще раза в сутки
 export const CODE_RE = /^[2-9A-HJ-NP-Z]{5}$/;
 export const NAME_MAX = 40;
 const PUBLISH_DELAY = 2500; // отметки подряд уходят одним снимком
 const SYNC_GAP = 8000; // чаще не спрашиваем сервер без нужды
 const TIMEOUT = 15000;
 const KEEPALIVE_MAX = 60000; // запрос с keepalive переживает уход в фон, но не больше 64 КБ
-const ACTION_ERRORS = ['bad_name', 'bad_secret', 'bad_snapshot', 'too_large', 'rate_limited', 'busy', 'full'];
+const ACTION_ERRORS = ['bad_name', 'bad_secret', 'bad_snapshot', 'bad_days', 'too_large', 'rate_limited', 'busy', 'full'];
 const DISK_WAIT = 1500; // зеркало IndexedDB может зависнуть — интерфейс его не ждёт дольше
 
 // Кириллица-двойник → латиница: на русской раскладке «К7М2Р» — тот же код, что «K7M2P».
@@ -89,6 +92,21 @@ function normCache(raw) {
   };
 }
 
+// Дневник для Daily: включён ли он на сервере (on | off | '' — ещё не спрашивали), когда спрашивали,
+// ушла ли вся история и отпечатки отправленных дней. Неотправленный день — тот, чей отпечаток другой: это и есть
+// очередь без сети.
+function normDaily(raw) {
+  const o = isObj(raw) ? raw : {};
+  const sent = {};
+  if (isObj(o.sent)) for (const [d, h] of Object.entries(o.sent)) if (/^\d{4}-\d{2}-\d{2}$/.test(d) && typeof h === 'string') sent[d] = h.slice(0, 40);
+  return {
+    on: o.on === 'on' || o.on === 'off' ? o.on : '',
+    checked: Number.isFinite(o.checked) ? o.checked : 0,
+    full: o.full === true,
+    sent,
+  };
+}
+
 function base64url(bytes) {
   let s = '';
   for (const b of bytes) s += String.fromCharCode(b);
@@ -108,10 +126,11 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
   const docStore = createDoc({ ls, idb, key: CLOUD_KEY });
   // Кэш друзей — только в IndexedDB: localStorage общий со всеми PWA домена, его место — для отметок.
   const cacheStore = createDoc({ idb, key: CACHE_KEY, local: false });
+  const dailyStore = createDoc({ ls, idb, key: DAILY_KEY });
   const go = fetchFn || (typeof win.fetch === 'function' ? win.fetch.bind(win) : null);
   const t = () => now().getTime();
 
-  let doc = normDoc(null), cache = null;
+  let doc = normDoc(null), cache = null, daily = normDaily(null), dailyLoaded = false;
   let status = 'idle', lastOk = 0, skew = 0, notice = '', stuck = '';
   let pubTimer = 0, lastSync = -Infinity, syncQueued = false;
   let chain = Promise.resolve();
@@ -123,6 +142,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
   const joined = () => enabled && !!(doc.secret && doc.id);
   const saveDoc = () => docStore.save(JSON.stringify(doc));
   const saveCache = () => cacheStore.save(cache ? JSON.stringify(cache) : null);
+  const saveDaily = () => dailyStore.save(JSON.stringify(daily));
 
   async function rpc(fn, args, { keepalive = false } = {}) {
     if (!go) throw new CloudError('offline');
@@ -167,9 +187,11 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
   function lose() {
     doc = { ...doc, id: '', code: '', sent: '' };
     cache = null;
+    daily = normDaily(null);
     notice = 'lost';
     saveDoc();
     saveCache();
+    saveDaily();
   }
 
   // Ошибка запроса → состояние связи; «потерянный» профиль — сразу забываем.
@@ -240,6 +262,65 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
         fail(e);
       }
       onChange();
+    }).then(() => logSync());
+  }
+
+  // Дневник для Daily (v63): дни, которые изменились с прошлой отправки, — пачками в minimum_log.
+  // Сервер пишет только профилю, которому дневник включён (minimum.profiles.daily); остальным отвечает on: false,
+  // и телефон спрашивает снова не раньше чем через сутки — дни друзей на сервер не уходят вовсе.
+  // Без сети отпечаток не обновляется — день уйдёт при следующей связи. keepalive — уход в фон: одна пачка.
+  function logSync({ keepalive = false } = {}) {
+    return serial(async () => {
+      if (!joined() || paused()) return;
+      if (!dailyLoaded) {
+        try {
+          const text = await dailyStore.load(DISK_WAIT);
+          if (text) daily = normDaily(JSON.parse(text));
+        } catch {}
+        dailyLoaded = true;
+      }
+      if (daily.on === 'off' && t() - daily.checked < DAILY_RECHECK) return;
+      try {
+        if (daily.on !== 'on') {
+          const r = await rpc('minimum_log', { p_secret: doc.secret, p_days: {} }, { keepalive });
+          daily.on = r?.on === true ? 'on' : 'off';
+          daily.checked = t();
+          saveDaily();
+          if (daily.on !== 'on') return;
+        }
+        const today = logicalDate(now());
+        const S = getState();
+        const rows = logRows(S, today, daily.full ? addDays(today, -(LOG_RECENT - 1)) : null);
+        const dirty = [];
+        for (const [d, row] of Object.entries(rows)) {
+          const h = hash(JSON.stringify(row));
+          if (daily.sent[d] !== h) dirty.push([d, row, h]);
+        }
+        for (let i = 0; i < dirty.length; i += LOG_BATCH) {
+          const part = dirty.slice(i, i + LOG_BATCH);
+          const r = await rpc('minimum_log', { p_secret: doc.secret, p_days: Object.fromEntries(part.map(([d, row]) => [d, row])) }, { keepalive });
+          if (r?.on !== true) {
+            daily = { ...normDaily(null), on: 'off', checked: t() };
+            saveDaily();
+            return;
+          }
+          for (const [d, , h] of part) daily.sent[d] = h;
+          saveDaily();
+          if (keepalive) break;
+        }
+        if (!keepalive || dirty.length <= LOG_BATCH) daily.full = true;
+        // Отпечатки старше окна не нужны: те дни заморожены и уже на сервере.
+        const keep = addDays(today, -(LOG_RECENT - 1));
+        if (daily.full) for (const d of Object.keys(daily.sent)) if (d < keep) delete daily.sent[d];
+        saveDaily();
+        ok();
+      } catch (e) {
+        // Функции minimum_log на сервере ещё нет (404) — это не поломка друзей: дневник просто выключен.
+        if (e instanceof CloudError && e.kind === 'config') {
+          daily = { ...daily, on: 'off', checked: t() };
+          saveDaily();
+        } else fail(e);
+      }
     });
   }
 
@@ -250,6 +331,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
     pubTimer = win.setTimeout(() => {
       pubTimer = 0;
       publish();
+      logSync();
     }, PUBLISH_DELAY);
   }
 
@@ -281,6 +363,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
       pubTimer = 0;
     }
     publish({ keepalive: true });
+    logSync({ keepalive: true });
   }
 
   // Действие с ответом для интерфейса: ошибка «потерянного» профиля или связи — тоже в состояние.
@@ -313,6 +396,10 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
     },
     get cache() {
       return cache;
+    },
+    // Дневник для Daily: on | off | '' (ещё не спрашивали сервер).
+    get daily() {
+      return daily.on;
     },
     get lastOk() {
       return lastOk;
@@ -426,6 +513,8 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
       }
       doc = normDoc({ hidden: doc.hidden, sleep: doc.sleep, onepct: doc.onepct, sections: doc.sections });
       cache = null;
+      daily = normDaily(null); // дневник на сервере остаётся: это история владельца, не профиль друзей
+      saveDaily();
       notice = '';
       stuck = '';
       status = 'idle';
