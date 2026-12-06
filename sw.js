@@ -1,5 +1,5 @@
 // Минимум v2 — service worker. Формат VERSION строго minimum-vN: страница v50 читает номер регуляркой.
-const VERSION = 'minimum-v62';
+const VERSION = 'minimum-v63';
 const ASSETS = [
   './',
   './index.html',
@@ -11,6 +11,7 @@ const ASSETS = [
   './icons.js',
   './share.js',
   './cloud.js',
+  './log.js',
   './manifest.json',
   './minimum-180.png',
   './minimum-192.png',

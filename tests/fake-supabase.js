@@ -7,6 +7,7 @@ const CODE_RE = /^[2-9A-HJ-NP-Z]{5}$/;
 
 export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publishable_demo', now = () => new Date() } = {}) {
   const profiles = [], links = [], attempts = [], calls = [];
+  const days = new Map(); // дневник для Daily: «id профиля|дата» → строка (профиль удалят — строки остаются)
   let mode = 'up', seq = 0, rnd = 12345;
   const iso = () => now().toISOString();
   const ms = () => now().getTime();
@@ -41,7 +42,7 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
   const ARGS = {
     minimum_join: ['p_secret', 'p_name'], minimum_publish: ['p_secret', 'p_snapshot'], minimum_sync: ['p_secret', 'p_snapshot'],
     minimum_request: ['p_secret', 'p_code'], minimum_accept: ['p_secret', 'p_id'], minimum_remove: ['p_secret', 'p_id'],
-    minimum_rename: ['p_secret', 'p_name'], minimum_leave: ['p_secret'],
+    minimum_rename: ['p_secret', 'p_name'], minimum_leave: ['p_secret'], minimum_log: ['p_secret', 'p_days'],
   };
   const newCode = () => {
     for (;;) {
@@ -144,6 +145,22 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
       p.name = name;
       return me(p);
     },
+    // Дневник для Daily: только профилю с daily = true; пустой p_days — просто спросить, включён ли.
+    minimum_log({ p_secret, p_days }) {
+      const p = auth(p_secret);
+      if (!p.daily) return { on: false, n: 0 };
+      if (!p_days || typeof p_days !== 'object' || Array.isArray(p_days)) fail('bad_days');
+      const list = Object.entries(p_days);
+      if (list.length > 120 || new TextEncoder().encode(jsonbText(p_days)).length > 262144) fail('too_large');
+      const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+      const okTime = v => v == null || TIME.test(v);
+      for (const [d, r] of list) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(d) || !r || typeof r !== 'object' || !['closed', 'pending', 'miss', 'none'].includes(r.status)
+          || !Array.isArray(r.items) || r.items.length > 60 || !Array.isArray(r.weekly) || !okTime(r.bed) || !okTime(r.wake) || !okTime(r.targetBed)) fail('bad_days');
+      }
+      for (const [d, r] of list) days.set(`${p.id}|${d}`, { ...r, updatedAt: iso() });
+      return { on: true, n: list.length };
+    },
     minimum_leave({ p_secret }) {
       const p = auth(p_secret);
       profiles.splice(profiles.indexOf(p), 1);
@@ -180,7 +197,7 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
   }
 
   const api = {
-    url, key, fetch, calls, profiles, links, addProfile, befriend, rejectSnapshots: false,
+    url, key, fetch, calls, profiles, links, days, addProfile, befriend, rejectSnapshots: false,
     get mode() {
       return mode;
     },
