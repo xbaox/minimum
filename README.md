@@ -8,4 +8,7 @@
 - Прод: https://xbaox.github.io/minimum/
 - Без сборки: ванильный JS, ES-модули. Локально — любой статический сервер (`npx http-server . -c-1`).
 - Тесты: `npm ci && npm test`.
-- Правила разработки — в [CLAUDE.md](CLAUDE.md). Старая версия — тег `v1-final`.
+- Правила разработки и порядок в файлах — в [CLAUDE.md](CLAUDE.md). Старая версия — тег `v1-final`.
+- Структура: код в корне (`app.js`, `dom.js`, `domain.js`, `store.js`, `share.js`, `cloud.js`, `log.js`, `sw.js`),
+  схема сервера — `supabase/`, тесты — `tests/`. Временное — в `.tmp/`, сомнительное до решения — в `_to_review/`
+  (обе папки не в git).
