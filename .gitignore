@@ -1,2 +1,9 @@
-node_modules
+node_modules/
 .claude/
+.tmp/
+.worktrees/
+_to_review/
+*.log
+*.bak
+*.pid
+.env*
