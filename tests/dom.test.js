@@ -1522,6 +1522,15 @@ test('круглые голоса (v61): 10-й голос — плашка за�
   assert.ok(pill.classList.contains('round'), 'плашка закатом');
   assert.ok(b.motionLog.slice(from).some(x => x.el.classList?.contains('spark-leaf')), 'в салюте — листья осени');
   b.done();
+  // с фонариками (v66) — золотые: красных на закатной карточке не видно
+  const S = JSON.parse(storage['minimum.v2']);
+  S.ui.theme = 'lunar';
+  const c = await start(WED, { motion: true, storage: { 'minimum.v2': JSON.stringify(S) } });
+  const at = c.motionLog.length;
+  c.rows()[0].click();
+  const lamps = c.motionLog.slice(at).map(x => x.el).filter(el => el.classList?.contains('spark-lantern'));
+  assert.ok(lamps.length >= 4 && lamps.every(el => /--lan-gold|--lamp-fire/.test(el.getAttribute('style'))), 'в салюте — золотые фонарики');
+  c.done();
 });
 
 // ---------- «Что помогает» и возвращение (v64)

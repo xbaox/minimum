@@ -320,14 +320,14 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
   }
   // stars — цвет звёзд: тогда каждая четвёртая частица — звезда (праздник закрытого дня, v61);
   // theme — тема неба: каждая пятая частица — её фигура (снежинка, лепесток, лист, капля; летом — золотая звезда,
-  // на Новый год — звёзды цветами гирлянды, на китайский — фонарики).
+  // на Новый год — звёзды цветами гирлянды, на китайский — золотые фонарики).
   const SHAPES = {
     winter: ['spark-snow', ['var(--snow)', 'var(--snow-2)']],
     spring: ['spark-petal', ['var(--petal-1)', 'var(--petal-2)', 'var(--petal-3)']],
     summer: ['spark-star', ['var(--fly)', 'var(--sun-1)']],
     autumn: ['spark-leaf', ['var(--leaf-1)', 'var(--leaf-2)', 'var(--leaf-3)', 'var(--leaf-4)']],
     newyear: ['spark-star', ['var(--bulb-1)', 'var(--bulb-2)', 'var(--bulb-3)', 'var(--bulb-4)', 'var(--bulb-5)']],
-    lunar: ['spark-lantern', ['var(--lan-red)', 'var(--lan-gold)']],
+    lunar: ['spark-lantern', ['var(--lan-gold)', 'var(--lamp-fire)']], // золотые: на закатной карточке красных не видно
     rain: ['spark-drop', ['var(--rain)', 'var(--rain-2)']],
   };
   function burst(origin, colors, { n = 22, spread = 1, delay = 0, stars = '', theme = '' } = {}) {
