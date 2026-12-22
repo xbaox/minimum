@@ -145,3 +145,37 @@ test('тема (v61): белый значок на каждой плитке т�
   for (const [name, t] of themes) for (const k of ['winter', 'spring', 'summer', 'autumn', 'newyear', 'rain'])
     assert.match(t['sky-' + k], /^linear-gradient\(180deg, var\(--bg\) 0,/, `${name} sky-${k}`);
 });
+
+test('карточка «Новое у друзей» (v64): текст ≥ 4.5:1 на подкраске и блике любого цвета, ладонь ≥ 3:1; имя на цвете человека ≥ 3:1', () => {
+  const pct = re => +noComments.match(re)[1] / 100;
+  const base = pct(/\.fresh\s*\{[^}]*color-mix\(in srgb, var\(--item\) (\d+)%, var\(--cell\)\)/);
+  const btn = pct(/\.fresh-btn\s*\{[^}]*color-mix\(in srgb, var\(--item\) (\d+)%, var\(--cell\)\)/);
+  const palm = pct(/\.five-btn:not\(\.on\)[^{]*\{[^}]*color-mix\(in srgb, var\(--item\) (\d+)%, var\(--text\)\)/);
+  const glow = +noComments.match(/\.fresh::before\s*\{[^}]*opacity:\s*([\d.]+)/)[1];
+  const round = +noComments.match(/\.five-btn::before\s*\{[^}]*opacity:\s*([\d.]+)/)[1];
+  assert.match(noComments, /\.fresh\s*\{[^}]*--text-2:\s*var\(--text-2-tint\)/);
+  for (const [name, t] of themes) for (const c of COLORS) {
+    const item = t['c-' + c], tint = mix(t.cell, item, base), glyph = mix(t.text, item, palm);
+    const bright = mix(tint, item, glow); // самая яркая точка блика
+    for (const fg of ['text', 'text-2-tint']) for (const bg of [tint, bright]) need(t, fg, bg, 4.5, `${name} ${c}`);
+    need(t, 'text', mix(t.cell, item, btn), 4.5, `${name} ${c}, кнопка`);
+    for (const cell of ['cell', 'cell-2']) for (const x of [btn, round]) need(t, glyph, mix(t[cell], item, x), 3, `${name} ${c}, ладонь`);
+  }
+});
+
+test('картины недели (v64): у каждой своё небо, чернила и свет; открытый кусочек не путается с крышкой в обеих темах', () => {
+  const icons = readFileSync(new URL('../icons.js', import.meta.url), 'utf8');
+  const n = [...icons.slice(icons.indexOf('export const PICTURES')).matchAll(/^  \['/gm)].length;
+  assert.ok(n >= 4, 'картин ' + n);
+  for (let i = 1; i <= n; i++) {
+    assert.match(noComments, new RegExp(`\\.pic-${i}\\s*\\{[^}]*--pic:\\s*var\\(--pic-${i}\\)`));
+    for (const k of ['pic-', 'ink-', 'disc-']) assert.ok(light[k + i], k + i);
+    const stops = light['pic-' + i].match(/#[0-9a-f]{6}/gi);
+    for (const [name, t] of themes) for (const c of stops) {
+      const [r, g, b] = [1, 3, 5].map(j => parseInt(c.slice(j, j + 2), 16));
+      const vivid = Math.max(r, g, b) - Math.min(r, g, b); // крышка серая — кусочек цветной
+      assert.ok(vivid >= 60, `${name}, картина ${i}: ${c} почти серый`);
+      assert.ok(contrast(c, t.track) >= 1.15 || vivid >= 90, `${name}, картина ${i}: ${c} сливается с крышкой`);
+    }
+  }
+});

@@ -239,9 +239,10 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
     pop: [{ opacity: 0, transform: 'scale(0.4)' }, { opacity: 1, transform: 'none' }],
     'grow-x': [{ transform: 'scaleX(0)' }, { transform: 'none' }],
     'grow-y': [{ transform: 'scaleY(0)' }, { transform: 'none' }],
+    open: [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scale(0.4)' }], // плитка картины недели тает (v64)
   };
 
-  // Дети контейнера [data-stagger="pop|rise|grow-x|grow-y"] появляются по очереди; порядок — data-d или индекс.
+  // Дети контейнера [data-stagger="pop|rise|grow-x|grow-y|open"] появляются по очереди; порядок — data-d или индекс.
   function stagger(box) {
     const out = [];
     if (!motion()) return out;

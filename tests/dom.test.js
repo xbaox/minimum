@@ -141,7 +141,7 @@ test('первый старт со старыми ключами: стёрто, 
   assert.doesNotMatch(a.text(), /На неделе/);
   assert.equal(a.doc.querySelectorAll('.tile svg path').length >= 5, true); // значки, а не эмодзи
   assert.doesNotMatch(a.text(), /Новый минимум|Что нового/); // настройка уже всё объяснила
-  assert.equal(a.app.state.ui.news, 'v62');
+  assert.equal(a.app.state.ui.news, 'v64');
   const b = await reboot(a);
   assert.doesNotMatch(b.text(), /Новый минимум|Что нового/);
   assert.equal(b.doc.querySelector('main.setup'), null);
@@ -152,22 +152,25 @@ test('первый старт со старыми ключами: стёрто, 
 test('«Что нового» — один раз для тех, кто уже пользовался, с сервером друзей и без', async () => {
   const off = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v57', lastExport: '' } }) });
   assert.match(off.text(), /Что нового/);
+  assert.equal(off.doc.querySelectorAll('.news li').length, 7);
+  assert.doesNotMatch(off.text(), /Группа друзей|Новая привычка друга/, 'друзей нет — и новостей о них нет');
   off.done();
   const a = await start(WED, { cloud: fakeSupabase(), storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v57', lastExport: '' } }) });
   assert.match(a.text(), /Что нового/);
-  assert.equal(a.doc.querySelectorAll('.news li').length, 5);
+  assert.equal(a.doc.querySelectorAll('.news li').length, 9);
   assert.match(a.text(), /«Кто я»: у привычки — своё «я»/);
   assert.match(a.text(), /«План на завтра» — прямо здесь/);
   assert.match(a.text(), /Не каждый день\?/);
   assert.match(a.text(), /Ещё темы — «Новый год» \(гирлянда и снег/);
+  assert.match(a.text(), /Группа друзей по одному коду/);
   a.click('Понятно');
   assert.doesNotMatch(a.text(), /Что нового/);
   const b = await reboot(a);
   assert.doesNotMatch(b.text(), /Что нового/);
   b.done();
-  // видевший новости v61 — только новое, без приглашения выбрать «я»
-  const c = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v61', lastExport: '' } }) });
-  assert.deepEqual([...c.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 10)), ['Ещё темы —']);
+  // видевший новости v62 — только новое, без приглашения выбрать «я»
+  const c = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v62', lastExport: '' } }) });
+  assert.deepEqual([...c.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 14)), ['«Что помогает»', 'День после про']);
   assert.equal(c.all('.news-acts button').map(x => x.textContent).join('|'), 'Понятно');
   c.done();
 });
@@ -1371,7 +1374,7 @@ test('«Кто я»: «Кем становлюсь» на «Прогрессе»
   const b = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v60', lastExport: '' } }) });
   b.click('Выбрать «я»', '.news-acts button');
   assert.equal(sp(b.sheet().querySelector('.sheet-title').textContent), 'Кто я');
-  assert.equal(b.app.state.ui.news, 'v62', 'новость прочитана');
+  assert.equal(b.app.state.ui.news, 'v64', 'новость прочитана');
   b.click('Готово', '.sheet-act');
   await wait(10);
   b.click('Прогресс', '.tab');
@@ -1479,4 +1482,95 @@ test('круглые голоса (v61): 10-й голос — плашка за�
   assert.ok(pill.classList.contains('round'), 'плашка закатом');
   assert.ok(b.motionLog.slice(from).some(x => x.el.classList?.contains('spark-leaf')), 'в салюте — листья осени');
   b.done();
+});
+
+// ---------- «Что помогает» и возвращение (v64)
+
+// Восемь недель до среды 30 сентября: каждая четвёртая ночь — поздняя, и после половины поздних не хватило одного —
+// «Телефона на кухню».
+const eightWeeks = () => stateWith('2026-09-30', 57, {
+  closed: range('2026-08-04', '2026-09-29'),
+  ui: { welcomeSeen: true, news: 'v64', lastExport: '2026-09-30' },
+  edit(S, ids) {
+    for (let n = 57; n > 0; n--) {
+      const d = addDays('2026-09-30', -n);
+      S.sleep.nights[d] = { bed: n % 4 ? '00:30' : '02:15', wake: '07:30' };
+      if (n % 8 === 0) S.days[d].done = ids.filter(id => id !== ids[7]);
+    }
+  },
+});
+
+test('«Что помогает» на «Прогрессе»: сон двумя полосами, слабое звено ведёт в детали пункта; мало дней — блока нет', async () => {
+  const a = await start(WED, { storage: eightWeeks() });
+  a.click('Прогресс', '.tab');
+  const box = a.doc.querySelector('.helps');
+  const text = sp(box.textContent);
+  assert.match(text, /Сон в цель — день закрывается чаще/);
+  assert.match(text, /после ночи в цель100% · 42 из 42/);
+  assert.match(text, /после поздней50% · 7 из 14/);
+  assert.deepEqual(a.all('.helps .hb-fill').map(f => f.getAttribute('style')), ['--p:1.000', '--p:0.500']);
+  assert.match(text, /Слабое звено — «Телефон на кухню»без отметки в 7 из 7 пропусков · 7 дней не закрылись только из-за него/);
+  assert.match(a.text(), /Что помогает8 недель/);
+  assert.match(a.text(), /Это связь по твоим отметкам, а не доказанная причина/);
+  box.querySelector('button').click();
+  assert.match(sp(a.sheet().textContent), /Телефон на кухню.*за 4 недели/);
+  a.done();
+  const b = await start(WED, { storage: stateWith('2026-09-30', 10, { closed: range('2026-09-20', '2026-09-28') }) });
+  b.click('Прогресс', '.tab');
+  assert.equal(b.doc.querySelector('.helps'), null);
+  assert.doesNotMatch(b.text(), /Что помогает/);
+  b.done();
+  // приложению три недели — срок назван честно
+  const c = await start(WED, { storage: stateWith('2026-09-30', 21, {
+    closed: range('2026-09-09', '2026-09-29'),
+    edit(S, ids) { for (const d of ['2026-09-12', '2026-09-18', '2026-09-24']) S.days[d].done = ids.slice(1); },
+  }) });
+  c.click('Прогресс', '.tab');
+  assert.match(c.text(), /Что помогает21 день.*Слабое звено — «Шторы \+ умыться»без отметки в 3 из 3 пропусков/);
+  c.done();
+});
+
+test('итоги недели: сон — фактом к шагу отбоя, слабое звено — готовой фразой к «1%»; без данных — ни того ни другого', async () => {
+  const a = await start(WED, { storage: eightWeeks() });
+  a.click('Итоги прошлой недели', '.banner button');
+  assert.equal(sp(a.doc.querySelector('.rv-fact').textContent), 'За 8 недель: после ночи в цель день закрыт 42 раза из 42, после поздней — 7 из 14.');
+  const chip = a.sheet().querySelector('.chip-hint');
+  assert.equal(chip.textContent, 'Упростить «Телефон на кухню» на один шаг', 'первая из подсказок');
+  chip.click();
+  assert.equal(a.sheet().querySelector('.one-input').value, 'Упростить «Телефон на кухню» на один шаг');
+  a.done();
+  const b = await start(WED, { storage: stateWith('2026-09-30', 10, { closed: range('2026-09-20', '2026-09-28') }) });
+  b.click('Итоги прошлой недели', '.banner button');
+  assert.equal(b.doc.querySelector('.rv-fact'), null);
+  assert.doesNotMatch(sp(b.sheet().textContent), /Упростить «/);
+  b.done();
+});
+
+test('возвращение: закрытый день после пропуска — своя строка в герое и праздник крупнее; без пропуска — обычный', async () => {
+  const day = async (closed, motion = false) => {
+    const a = await start(WED, { motion, storage: stateWith('2026-09-30', 10, { closed }) });
+    const before = a.doc.querySelector('.hero-back');
+    for (const r of [...a.rows()]) r.click();
+    return { a, before, said: sp(a.doc.querySelector('.hero-back')?.textContent || ''), sparks: a.doc.querySelectorAll('.fx > *').length };
+  };
+  const one = await day(range('2026-09-20', '2026-09-28'));
+  assert.equal(one.before, null, 'пока день не закрыт — ни слова о пропуске');
+  assert.equal(one.said, 'возвращениеНе два пропуска подряд — серия жива');
+  one.a.rows()[0].click();
+  assert.equal(one.a.doc.querySelector('.hero-back'), null, 'отметку сняли — строки нет');
+  one.a.done();
+  const two = await day(range('2026-09-20', '2026-09-27'));
+  assert.equal(two.said, 'возвращениеСнова в строю после 2 дней паузы');
+  two.a.done();
+  // закрыт только сегодняшний, вчера — единственный пропуск после первого, не считанного дня
+  const first = await day([], false);
+  assert.match(first.said, /Снова в строю после 9 дней паузы/);
+  first.a.done();
+  const none = await day(range('2026-09-20', '2026-09-29'));
+  assert.equal(none.said, '');
+  none.a.done();
+  const big = await day(range('2026-09-20', '2026-09-28'), true), usual = await day(range('2026-09-21', '2026-09-29'), true);
+  assert.ok(big.sparks > usual.sparks, `салют крупнее: ${big.sparks} против ${usual.sparks}`);
+  big.a.done();
+  usual.a.done();
 });

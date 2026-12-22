@@ -305,7 +305,7 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
   }
 
   const api = {
-    url, key, fetch, calls, profiles, links, days, groups, members, fives, addProfile, befriend, gather, rejectSnapshots: false, groupsOn: true,
+    url, key, fetch, calls, profiles, links, days, groups, members, fives, addProfile, befriend, gather, enter: join, rejectSnapshots: false, groupsOn: true,
     get mode() {
       return mode;
     },

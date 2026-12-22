@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { IDBFactory } from 'fake-indexeddb';
 import * as D from '../domain.js';
 import { baoSeed } from './fixtures.js';
-import { createCloud, cleanCode, cleanName, hash, CLOUD_KEY, CACHE_KEY, CloudError } from '../cloud.js';
+import { createCloud, cleanCode, cleanName, hash, CLOUD_KEY, CACHE_KEY, GROUP_CODE_RE, GROUP_MAX, CloudError } from '../cloud.js';
 import { readShare, summaryOf, HIDDEN_NAME } from '../share.js';
 import { fakeSupabase } from './fake-supabase.js';
 
@@ -401,4 +401,194 @@ test('пауза (первая настройка): снимок не уходи
   await a.cloud.sync({ force: true });
   assert.equal(snaps(), 1, 'пауза снята — снимок сразу');
   assert.ok(me.snapshot);
+});
+
+// ---------- группа и «дать пять» (v64)
+
+const three = async server => {
+  const a = person(server), b = person(server), c = person(server);
+  await a.cloud.join('Аня');
+  await b.cloud.join('Боря');
+  await c.cloud.join('Вера');
+  return [a, b, c];
+};
+const names = list => list.map(p => p.name);
+
+test('группа: создать, показать по коду, войти — и видно прогресс друг друга без запросов в друзья', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const [a, b, c] = await three(server);
+  await a.cloud.sync({ force: true });
+  assert.deepEqual([a.cloud.groups, a.cloud.group], [true, null]);
+  await assert.rejects(a.cloud.createGroup('  '), e => e.kind === 'bad_name');
+  assert.equal(await a.cloud.createGroup('  Наши \n'), 'created');
+  const g = a.cloud.group;
+  assert.match(g.code, GROUP_CODE_RE);
+  assert.deepEqual([g.name, g.owner, names(g.members)], ['Наши', a.cloud.me.id, ['Аня']]);
+  assert.equal(await a.cloud.createGroup('Ещё одна'), 'already', 'группа у человека одна');
+  // код вводят как угодно: пробелы, строчные, русская раскладка — уже почищен cleanCode
+  const peek = await b.cloud.peekGroup(` ${g.code.toLowerCase().slice(0, 3)}-${g.code.slice(3)} `);
+  assert.deepEqual(peek, { status: 'ok', name: 'Наши', members: ['Аня'] });
+  assert.equal(b.cloud.group, null, 'посмотреть — ещё не войти');
+  assert.equal(await b.cloud.joinGroup(g.code), 'joined');
+  assert.equal(await b.cloud.joinGroup(g.code), 'already');
+  assert.equal(await c.cloud.joinGroup(g.code), 'joined');
+  await a.cloud.sync({ force: true });
+  assert.deepEqual(names(a.cloud.group.members), ['Аня', 'Боря', 'Вера'], 'по порядку входа');
+  assert.deepEqual(names(a.cloud.people), ['Боря', 'Вера']);
+  assert.equal(a.cloud.cache.friends.length, 0);
+  const view = readShare(a.cloud.people[0].snapshot, NOW);
+  assert.equal(view.F.items[0].name, b.S.items[0].name, 'снимок участника виден');
+  assert.equal((await b.cloud.peekGroup('ZZZZZZ')).status, 'not_found');
+  assert.equal((await b.cloud.peekGroup('K7M2P')).status, 'not_found', 'пять знаков — код друга, сервер не спрашиваем');
+});
+
+test('группа: друг в той же группе — один раз; кто вошёл после меня — «joined», кто был раньше — нет', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const [a, , c] = await three(server);
+  const P = name => server.profiles.find(p => p.name === name);
+  server.befriend(P('Аня'), P('Боря'));
+  const g = server.gather('Наши', [P('Боря')], '2026-10-01T12:00:00.000Z');
+  server.enter(g, P('Аня'), '2026-10-10T12:00:00.000Z');
+  server.enter(g, P('Вера'), '2026-10-20T12:00:00.000Z');
+  await a.cloud.sync({ force: true });
+  assert.deepEqual(a.cloud.people.map(p => [p.name, p.friend, p.member, p.joined.slice(0, 10)]), [['Боря', true, true, ''], ['Вера', false, true, '2026-10-20']]);
+  assert.equal(a.cloud.people[1].since.slice(0, 10), '2026-10-20', 'видим друг друга с её входа');
+  assert.equal(a.cloud.people[0].since.slice(0, 10), '2026-10-10', 'подружились позже, а в группе вместе уже давно');
+  await c.cloud.sync({ force: true });
+  assert.deepEqual(c.cloud.people.map(p => [p.name, p.joined, p.since.slice(0, 10)]), [['Боря', '', '2026-10-20'], ['Аня', '', '2026-10-20']], 'для новенькой все «были раньше»');
+});
+
+test('группа: переименовать и убрать может тот, кто ведёт; код меняется; выйти — по одному, последний закрывает', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const [a, b, c] = await three(server);
+  await a.cloud.createGroup('Наши');
+  const code = a.cloud.group.code;
+  await b.cloud.joinGroup(code);
+  await c.cloud.joinGroup(code);
+  assert.equal(await b.cloud.renameGroup('Мои'), false, 'не ведёт — не правит');
+  assert.equal(b.cloud.group.name, 'Наши');
+  assert.equal(await a.cloud.renameGroup('  Зал  '), true);
+  await b.cloud.sync({ force: true });
+  assert.equal(b.cloud.group.name, 'Зал');
+  assert.equal(await b.cloud.removeMember(c.cloud.me.id), false);
+  assert.equal(await a.cloud.removeMember(c.cloud.me.id), true);
+  assert.notEqual(a.cloud.group.code, code, 'старый код больше не пускает');
+  await c.cloud.sync({ force: true });
+  assert.deepEqual([c.cloud.group, c.cloud.people.length], [null, 0], 'убранный никого не видит');
+  assert.equal(await c.cloud.joinGroup(code), 'not_found');
+  await a.cloud.leaveGroup();
+  assert.equal(a.cloud.group, null);
+  await b.cloud.sync({ force: true });
+  assert.equal(b.cloud.group.owner, b.cloud.me.id, 'ведёт следующий по порядку');
+  await b.cloud.leaveGroup();
+  assert.equal(server.groups.length, 0, 'пустой группы нет');
+});
+
+test('группа: до восьми человек; из другой группы — сначала выйти', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const full = server.gather('Полная', Array.from({ length: GROUP_MAX }, (_, i) => server.addProfile({ name: `П${i}` })));
+  const other = server.gather('Другая', [server.addProfile({ name: 'О' })]);
+  const a = person(server);
+  await a.cloud.join('Аня');
+  assert.equal((await a.cloud.peekGroup(full.code)).status, 'full');
+  assert.equal(await a.cloud.joinGroup(full.code), 'full');
+  assert.equal(await a.cloud.joinGroup(other.code), 'joined');
+  assert.equal((await a.cloud.peekGroup(full.code)).status, 'other');
+  assert.equal(await a.cloud.joinGroup(full.code), 'other');
+  assert.equal(a.cloud.group.name, 'Другая');
+});
+
+test('«дать пять»: видно сразу; не ушло — снято; чужому — нельзя; полученные доходят с ключом привычки', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const [a, b, c] = await three(server);
+  await a.cloud.createGroup('Наши');
+  await b.cloud.joinGroup(a.cloud.group.code);
+  await a.cloud.sync({ force: true });
+  const idB = b.cloud.me.id, gave = () => [...new Set(a.cloud.cache.gave.map(g => `${g.id} ${g.item}`))].map(x => x.split(' '));
+  const p = a.cloud.five(idB, 'abc12');
+  assert.deepEqual(gave(), [[idB, 'abc12']], 'до ответа сервера');
+  assert.equal(await p, true);
+  await b.cloud.sync({ force: true });
+  assert.deepEqual(b.cloud.cache.fives.map(f => [f.id, f.item]), [[a.cloud.me.id, 'abc12']]);
+  await a.cloud.sync({ force: true });
+  assert.deepEqual(gave(), [[idB, 'abc12']], 'и после синхронизации');
+  // открыл приложение и сразу нажал: ответ синхронизации, начатой раньше, отметку не снимает
+  const early = a.cloud.sync({ force: true }), late = a.cloud.five(idB, 'race');
+  await early;
+  assert.ok(gave().some(([, item]) => item === 'race'));
+  assert.equal(await late, true);
+  assert.ok(gave().some(([, item]) => item === 'race'));
+  const kept = gave().length;
+  server.mode = 'offline';
+  await assert.rejects(a.cloud.five(idB, ''), e => e.kind === 'offline');
+  assert.deepEqual([gave().length, gave().some(([, item]) => !item)], [kept, false], 'не ушло — не дано');
+  server.mode = 'up';
+  assert.equal(await a.cloud.five(c.cloud.me.id, ''), false, 'не друг и не в группе');
+  assert.equal(gave().length, kept);
+  for (let i = 0; i < 8; i++) assert.equal(await a.cloud.five(idB, `k${i}`), true);
+  assert.equal(await a.cloud.five(idB, 'k9'), false, 'не больше десяти в день одному');
+});
+
+test('закрытые карточки и показанные «пять» помнит телефон — и после перезапуска, и из зеркала', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const a = person(server);
+  await a.cloud.join('Аня');
+  a.cloud.dismiss('p:abc');
+  a.cloud.dismiss('p:def');
+  a.cloud.dismiss('p:abc');
+  assert.deepEqual(a.cloud.seen, ['p:def', 'p:abc']);
+  a.cloud.dismiss('p:def', 'p:new');
+  assert.deepEqual(a.cloud.seen, ['p:abc', 'p:def', 'p:new'], 'и разом несколько');
+  for (let i = 0; i < 100; i++) a.cloud.dismiss(`k${i}`);
+  assert.equal(a.cloud.seen.length, 80, 'список не растёт без конца');
+  a.cloud.seeFives('2026-10-21T10:00:00.000Z');
+  a.cloud.seeFives('2026-10-20T10:00:00.000Z');
+  a.cloud.seeFives('мусор');
+  assert.equal(a.cloud.fiveSeen, '2026-10-21T10:00:00.000Z', 'назад не идёт');
+  const again = person(server, { win: a.win, idb: a.idb });
+  await again.cloud.load();
+  assert.equal(again.cloud.seen.at(-1), 'k99');
+  assert.equal(again.cloud.fiveSeen, '2026-10-21T10:00:00.000Z');
+  assert.ok(!JSON.stringify(server.calls).includes('k99'), 'на сервер это не уходит');
+});
+
+test('сервер до миграции v64: групп и «пять» нет, друзья работают как раньше', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  server.groupsOn = false;
+  const [a, b] = await three(server);
+  server.befriend(server.profiles[0], server.profiles[1]);
+  await a.cloud.sync({ force: true });
+  assert.deepEqual([a.cloud.groups, a.cloud.group, a.cloud.cache.fives, a.cloud.cache.gave], [false, null, [], []]);
+  assert.deepEqual(a.cloud.people.map(p => [p.name, p.friend, p.member, p.joined]), [['Боря', true, false, '']]);
+  await assert.rejects(a.cloud.createGroup('Наши'), e => e.kind === 'config');
+  await assert.rejects(a.cloud.five(b.cloud.me.id), e => e instanceof CloudError);
+  assert.deepEqual(a.cloud.cache.gave, []);
+});
+
+test('ответ о группе — недоверенные данные: лишнее отброшено, имена почищены, больше восьми не бывает', async () => {
+  const server = fakeSupabase({ now: () => NOW });
+  const raw = {
+    me: { id: 'me', code: 'K7M2P', name: 'Аня' }, now: NOW.toISOString(), friends: [], incoming: [], outgoing: [],
+    group: {
+      id: 'g', code: 'ABC234', name: ' <b>Зал</b>\n', owner: 7,
+      members: [{ id: 'me', name: 'Аня', since: 'когда-то' }, { id: '', name: 'Никто' }, 5, ...Array.from({ length: 12 }, (_, i) => ({ id: `u${i}`, name: '\u0007Бот', snapshot: 'строка', since: NOW.toISOString() }))],
+    },
+    fives: [{ id: 'u1', item: '<script>', at: NOW.toISOString() }, { id: 'u2', item: 'ok1', at: 'нет' }, null], gave: 'мусор',
+  };
+  const a = person(server, {});
+  await a.cloud.join('Аня');
+  const real = server.fetch;
+  const c = createCloud({
+    win: a.win, idb: a.idb, getState: () => a.S, now: () => NOW, url: server.url, key: server.key,
+    fetch: (u, init) => (u.endsWith('minimum_sync') ? { ok: true, status: 200, text: async () => JSON.stringify(raw) } : real(u, init)),
+  });
+  await c.load();
+  await c.sync({ force: true });
+  const g = c.group;
+  assert.deepEqual([g.name, g.owner, g.members.length, g.members[0].since, g.members[1].name, g.members[1].snapshot], ['<b>Зал</b>', '', 8, '', 'Бот', null]);
+  assert.deepEqual(c.cache.fives.map(f => [f.id, f.item]), [['u1', '']]);
+  assert.deepEqual(c.cache.gave, []);
+  raw.group.code = 'ABC23'; // не код группы — группы нет
+  await c.sync({ force: true });
+  assert.equal(c.group, null);
 });

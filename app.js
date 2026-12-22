@@ -3,11 +3,15 @@
 // Пользовательский текст попадает в разметку только текстовыми узлами.
 
 import * as D from './domain.js';
-import { ICONS, ICON_GROUPS, UI as G } from './icons.js';
+import { ICONS, ICON_GROUPS, UI as G, PICTURES } from './icons.js';
 import { createDOM, EASE } from './dom.js';
 import { createStore, requestPersist, shareOrDownload, parseImport } from './store.js';
-import { createCloud, CODE_RE, cleanCode, cleanName, NAME_MAX, CloudError, CLOUD_KEY } from './cloud.js';
-import { shareOf, readShare, summaryOf, changes, deviceZone, weekScore, scoreLeft, ranked, HIDDEN_NAME } from './share.js';
+import {
+  createCloud, CODE_RE, GROUP_CODE_RE, GROUP_MAX, GROUP_NAME_MAX, cleanCode, cleanName, cleanGroupName, NAME_MAX, CloudError, CLOUD_KEY,
+} from './cloud.js';
+import {
+  shareOf, readShare, summaryOf, changes, deviceZone, weekScore, scoreLeft, ranked, newsOf, togetherOf, bundled, groupWeek, itemKey, HIDDEN_NAME,
+} from './share.js';
 
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
 const WEEKDAYS = ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'];
@@ -38,18 +42,22 @@ const TABS = [['today', 'Сегодня', G.tabToday], ['progress', 'Прогр�
 const WELCOME = (n, now, goal) =>
   `${n ? `${n}${NB}${plural(n, ['пункт', 'пункта', 'пунктов'])}, одинаковых каждый день — поменяй их под себя в${NB}Настройках.` : 'Минимум пока пуст — пункты добавишь ниже: из подсказок или свои.'} Сон — шагами от ${dur(now)} к${NB}${dur(goal)}: шаг выбираешь на итогах недели или в${NB}Настройках.`;
 // «Что нового» — один раз для тех, кто уже пользовался; новичок видит первую настройку. Строка помнит свою версию:
-// видевший новости v61 получит только новое, пришедший с более старой — всё.
-const NEWS_ID = 'v62';
+// видевший новости v61 получит только новое, пришедший с более старой — всё. true — про друзей: без их сервера не показываем.
+const NEWS_ID = 'v64';
 const NEWS = [
   ['v61', '«Кто я»: у привычки — своё «я» («спортивный человек», «человек слова» или своё), и каждая отметка становится голосом за него. Закрытый день — голос за главное «я» дня, а круглое число голосов — 10, 25, 50, 100… — с салютом'],
   ['v61', '«План на завтра» — прямо здесь: с вечера до шести дел по важности, утром — галочки по порядку. Карточка «План» — если такой пункт есть в минимуме (он есть в подсказках); план составлен — пункт отметится сам'],
   ['v61', 'Не каждый день? Удержи пункт минимума — «Не каждый день?» переведёт его в «N раз в неделю» или в раздел, отметки перейдут с ним'],
   ['v61', 'Тема: небо за экраном — по сезону: зимой снег, весной лепестки, летом светлячки, осенью листья. Своя или без темы — в Настройках'],
   ['v62', `Ещё темы — «Новый год» (гирлянда и снег, по сезону — сама с 20${NB}декабря по 10${NB}января) и «Дождь». Небо больше не заслоняет текст, а через минуту без касаний стихает — батарея не тратится`],
+  ['v64', 'Группа друзей по одному коду: общее кольцо дня и картина недели, которую открывают закрытые дни. Создать или войти — на вкладке «Друзья»', true],
+  ['v64', 'Новая привычка друга приходит сюда карточкой: можно взять себе или дать пять. У одинаковых привычек видно, кто сегодня уже сделал', true],
+  ['v64', '«Что помогает» — на «Прогрессе»: как сон связан с закрытым днём и какой пункт мешает чаще других'],
+  ['v64', 'День после пропуска — тоже победа и празднуется крупнее'],
 ];
-const newsSince = seen => {
+const newsSince = (seen, friends) => {
   const v = id => +String(id).replace(/\D/g, '') || 0;
-  return NEWS.filter(([id]) => v(id) > v(seen)).map(([, t]) => t);
+  return NEWS.filter(([id, , social]) => v(id) > v(seen) && (friends || !social)).map(([, t]) => t);
 };
 // Разделы на выбор в первой настройке (v58). Свой — кнопкой «Свой раздел».
 const SECTION_PRESETS = [
@@ -72,6 +80,15 @@ const ADD_RESULT = {
   limit: 'Слишком много друзей и запросов',
   rate_limited: 'Слишком много попыток — попробуй через час',
 };
+// Код группы (v64) — на знак длиннее кода друга: поле одно, что ввели — видно по длине.
+const GROUP_RESULT = {
+  already: 'Ты уже в этой группе',
+  other: 'Сейчас у тебя другая группа — сначала выйди из неё: «Друзья» → «Настроить»',
+  full: `В группе уже ${GROUP_MAX} человек — больше нельзя`,
+  not_found: 'Такой группы нет — проверь буквы и цифры',
+  rate_limited: ADD_RESULT.rate_limited,
+};
+const GROUP_NAMES = ['Друзья', 'Семья', 'Зал', 'Класс', 'Команда'];
 const FAIL = {
   offline: 'Нет связи с сервером — попробуй, когда появится интернет',
   down: 'Сервер не отвечает — попробуй позже',
@@ -211,6 +228,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
 
   function toast(msg) {
     ui.toast = msg;
+    cloudChanged(); // перерисовки рядом может и не быть («Код скопирован») — покажем сами
     win.clearTimeout(toastTimer);
     toastTimer = win.setTimeout(() => {
       const el = root.querySelector('.bar-toast');
@@ -320,6 +338,8 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       else if (kind === 'alert') alertIn(el);
       else if (kind === 'bar') M.anim(el, [{ opacity: 0, transform: 'translateY(18px) scale(0.96)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: EASE.spring });
       else if (kind === 'pop') M.anim(el, [{ opacity: 0, transform: 'scale(0.3)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: EASE.spring });
+      // Карточка «Новое у друзей» — свой выход, один раз: и когда пришла на глазах, и вместе с экраном (v64).
+      for (const card of all(el, '[data-enter="fresh"]')) freshIn(card, kind === 'screen' ? 260 : 0);
       const later = new Set();
       for (const box of all(el, '[data-reveal]')) {
         const parts = [...all(box, '[data-draw]'), ...all(box, '[data-stagger]')];
@@ -478,7 +498,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const sh = ui.sheet;
     if (!sh) return false;
     if (sh.kind === 'review') return !!sh.choice || sh.draft.notesDone || ['good', 'bad', 'learned', 'improvement'].some(k => sh.draft[k].trim());
-    if (sh.kind === 'item' || sh.kind === 'name' || sh.kind === 'section' || sh.kind === 'secday') return JSON.stringify(sh.draft) !== sh.orig;
+    if (['item', 'name', 'section', 'secday', 'group', 'group-new'].includes(sh.kind)) return JSON.stringify(sh.draft) !== sh.orig;
     if (sh.kind === 'suggest') return sh.picks.length > 0;
     if (sh.kind === 'plan') return planSig(sh.draft) !== sh.orig;
     return false;
@@ -532,7 +552,8 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
         chev())),
       yesterdayCard(y),
     ].filter(Boolean);
-    const news = newsSince(S.ui.news); // «Что нового» — только то, чего ещё не видели
+    const news = newsSince(S.ui.news, cloud.enabled); // «Что нового» — только то, чего ещё не видели
+    const friends = people(), tog = togetherOf(friends); // «вместе» (v64): у кого такие же привычки
     return [
       topbar(h('p', { class: 'overline' }, `${WEEKDAYS[D.weekday(today)]}, ${dm(today)}`),
         h('span', { class: 'tb-progress' }, rings('tb-ring', 22, [8.5], 3.5, [{ kind: 'sun', f: n ? k / n : 0 }]),
@@ -550,8 +571,9 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
         h('div', { class: 'news-acts' },
           news.includes(NEWS[0][1]) && !whoAny() && h('button', { class: 'btn-text', onclick: () => { S.ui.news = NEWS_ID; save(); openWho(); } }, 'Выбрать «я»'),
           h('button', { class: 'btn-text', onclick: e => leave(e.currentTarget.closest('.group'), () => { S.ui.news = NEWS_ID; commit(); }) }, 'Понятно'))),
-      heroView(sum, { foot: sleepLine(step, card), who: S.dayWho }),
+      heroView(sum, { foot: sleepLine(step, card), who: S.dayWho, back: closed ? D.missRun(S, today) : 0 }),
       D.status(S, y, today) === 'miss' && !closed && h('p', { key: 'miss', class: 'notice-line', 'data-flip': '' }, 'Вчера пропуск — сегодня не пропускай дважды'),
+      freshStack(friends),
       card && sleepCard(),
       stack.length > 0 && h('div', { key: 'stack', class: 'stack', 'data-flip': '' }, stack),
       raceCard(),
@@ -559,17 +581,225 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       n > 0
         ? h('section', { key: 'list-min', class: 'group list-min', 'data-flip': '' }, plan.map(id => {
           const it = D.findItem(S, id);
-          return itemRow(it, sum.done.includes(id), today, it.beforeBed ? `до${NB}${D.deadline(step, it.beforeBed)}` : '');
+          return itemRow(it, sum.done.includes(id), today, it.beforeBed ? `до${NB}${D.deadline(step, it.beforeBed)}` : '', tog.get(D.habitKey(it.name)));
         }))
         // Пустой минимум — не тупик: подсказки и свой пункт прямо здесь (первую настройку можно пройти без пунктов).
         : [h('section', { key: 'min-empty', class: 'group min-empty', 'data-flip': '' }, suggestRow(), plusRow('own', 'Свой пункт', () => tryAdd(false))),
           h('p', { key: 'min-foot', class: 'sec-foot', 'data-flip': '' }, 'Минимум — пара дел, выполнимых даже в худший день. Пока он пуст, день не закрывается и серия не растёт.')],
-      weekly.length > 0 && [secH('h-week', 'На неделе'), h('section', { key: 'list-week', class: 'group list-week', 'data-flip': '' }, weekly.map(weekRow))],
+      weekly.length > 0 && [secH('h-week', 'На неделе'), h('section', { key: 'list-week', class: 'group list-week', 'data-flip': '' }, weekly.map(it => weekRow(it, tog.get(D.habitKey(it.name)))))],
       improvement && h('section', { key: 'onepct', class: 'group onepct', 'data-flip': '' }, h('div', { class: 'row' }, tile('sparkles', 'yellow'),
         h('span', { class: 'txt' }, h('span', { class: 'note' }, '1% недели'), h('span', { class: 'name' }, improvement)))),
       planCard(),
       sectionBlocks(),
     ];
+  }
+
+  // ---------- «Новое у друзей» (v64): карточка под героем — новая привычка друга, вход в группу, круглая серия и «пять»
+  // тебе. Всё — из снимков (share.js → newsOf); карточка живёт три дня или пока её не закроют. Видна одна, остальные —
+  // стопкой под ней. «Взять себе» — чужая привычка черновиком своего пункта, «Дать пять» — без слов и без счёта.
+
+  const held = new Set(); // ответили — карточка ещё на экране, до следующего возвращения в приложение
+  const keysOf = c => c.keys || [c.key];
+  const holdFresh = c => {
+    for (const k of keysOf(c)) held.add(k);
+    cloud.dismiss(...keysOf(c));
+  };
+  const shownFresh = new Set(); // выход с искрами — один раз на карточку
+  const times = n => `${n}${NB}${plural(n, ['раз', 'раза', 'раз'])} в${NB}неделю`;
+  const mineBy = name => {
+    const k = D.habitKey(name);
+    return [...S.items, ...S.weekly].find(x => !x.archivedAt && D.habitKey(x.name) === k);
+  };
+  // «Пять» дано: за привычку — однажды, за закрытый день (item пусто) — раз в день.
+  const gaveFive = (id, item) => (cloud.cache?.gave || []).some(g => g.id === id && g.item === item && (item || D.logicalDate(new Date(g.at)) === today));
+
+  function freshStack(list) {
+    if (!cloud.joined) return null;
+    const seen = new Set(cloud.seen);
+    const cards = [fivesCard(list), ...bundled(newsOf(list, now()).filter(e => !seen.has(e.key) || held.has(e.key)))].filter(Boolean);
+    if (!cards.length) return null;
+    return h('section', { key: 'fresh', class: 'fresh-stack', 'data-n': String(Math.min(3, cards.length)), 'data-flip': '', 'aria-label': 'Новое у друзей' },
+      cards.length > 2 && h('i', { key: 'b2', class: 'fresh-back b2', 'aria-hidden': 'true' }),
+      cards.length > 1 && h('i', { key: 'b1', class: 'fresh-back b1', 'aria-hidden': 'true' }),
+      freshCard(cards[0], cards.length));
+  }
+
+  // «Дают пять» — одной карточкой: кто и за что с тех пор, как закрыли прошлую.
+  function fivesCard(list) {
+    const from = Date.parse(cloud.fiveSeen) || 0;
+    const got = (cloud.cache?.fives || []).filter(f => Date.parse(f.at) > from)
+      .map(f => ({ ...f, person: list.find(p => p.id === f.id) })).filter(f => f.person);
+    if (!got.length) return null;
+    const names = [...new Set(got.map(f => f.item).filter(Boolean))]
+      .map(k => [...S.items, ...S.weekly].find(i => itemKey(i.id) === k)).filter(Boolean).map(i => `«${i.name}»`);
+    const day = got.some(f => {
+      const d = D.logicalDate(new Date(f.at));
+      return !f.item && [d, D.addDays(d, -1)].some(x => D.status(S, x, today) === 'closed');
+    });
+    const why = [...names, day && 'закрытый день'].filter(Boolean);
+    const what = names.length > 1 ? 'привычки ' : names.length ? 'привычку ' : '';
+    const at = got.map(f => f.at).sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+    return { kind: 'five', key: `five-${at}`, at, from: [...new Set(got.map(f => f.person))], note: why.length ? `за ${what}${andList(why)}` : 'просто так' };
+  }
+
+  // Что на карточке: лица, заголовок, плитка, название, подпись и кнопки — у каждого вида свои.
+  function freshParts(c) {
+    const p = c.person, day = p?.view?.today || today;
+    const look = take => h('button', { key: 'open', class: 'fresh-btn main', onclick: () => { holdFresh(c); openFriend(p.id, take); } }, 'Посмотреть');
+    if (c.kind === 'five') {
+      const names = c.from.map(x => x.name), back = c.from.filter(x => !gaveFive(x.id, ''));
+      return {
+        faces: c.from, title: names.length > 3 ? `${names.slice(0, 3).join(', ')} и ещё ${names.length - 3}` : andList(names),
+        sub: names.length > 1 ? 'дают пять' : 'даёт пять', color: 'pink', sun: true, glyph: gl(G.palm), name: 'Пять!', note: c.note,
+        acts: back.length > 0 && h('button', { key: 'back', class: 'fresh-btn main', onclick: e => fiveBack(c, back, e.currentTarget) }, gl(G.palm), 'Дать в ответ'),
+      };
+    }
+    if (c.kind === 'join') {
+      const sum = p.view?.sum;
+      return {
+        faces: [p], title: p.name, sub: 'теперь в группе', color: p.color, glyph: icon('people'), name: cloud.group?.name || 'Группа',
+        note: sum ? `минимум — ${sum.n}${NB}${plural(sum.n, ['пункт', 'пункта', 'пунктов'])} · серия ${days(sum.streak)}` : 'прогресс появится, когда телефон его пришлёт',
+        acts: look(false),
+      };
+    }
+    if (c.kind === 'streak') {
+      return {
+        faces: [p], title: p.name, sub: `круглая серия · ${dayWord(c.date, day)}`, color: 'orange', sun: true, glyph: gl(G.flame, 'full'), name: `Серия ${days(c.n)}`,
+        note: 'без двух пропусков подряд', acts: cloud.groups && fiveBtn(p, '', c),
+      };
+    }
+    if (c.kind === 'many') { // перебрал свой минимум — одной карточкой: все плитки разом, «Взять себе» — в листе друга
+      const n = c.list.length, when = c.list.every(e => e.date === c.date) && dayWord(c.date, day);
+      return {
+        faces: [p], title: p.name, sub: [`${n}${NB}${plural(n, ['новая привычка', 'новые привычки', 'новых привычек'])}`, when].filter(Boolean).join(' · '),
+        color: p.color, tiles: c.list.map(e => tile(e.item.icon, e.item.color)), note: andList(c.list.map(e => e.item.name)),
+        acts: [look(true), c.five && cloud.groups && fiveBtn(p, c.five, c)],
+      };
+    }
+    const it = c.item, have = mineBy(it.name);
+    return {
+      faces: [p], title: p.name, sub: `${c.weekly ? 'новый счётчик' : 'новая привычка'}${have ? ' — как у тебя' : ''} · ${dayWord(c.date, day)}`,
+      color: it.color, glyph: icon(it.icon), name: it.name, note: [c.weekly && times(it.perWeek), it.note].filter(Boolean).join(' · '),
+      acts: [
+        have ? h('span', { key: 'have', class: 'fresh-btn have' }, gl(G.check), 'Уже вместе')
+          : h('button', { key: 'take', class: 'fresh-btn main', onclick: () => takeHabit(it, c.weekly, p.name, c.key) }, 'Взять себе'),
+        c.five && cloud.groups && fiveBtn(p, c.five, c),
+      ],
+    };
+  }
+
+  function freshCard(c, n) {
+    const x = freshParts(c);
+    return h('div', { key: c.key, class: `fresh fresh-${c.kind}`, style: tint(x.color), 'data-enter': 'fresh' },
+      h('div', { class: 'fresh-head' },
+        h('span', { class: 'fresh-faces' }, x.faces.slice(0, 3).map(f => avatar(f.name, f.code, '', f.color))),
+        txt(x.title, x.sub, true),
+        n > 1 && h('span', { key: 'more', class: 'fresh-more' }, `ещё${NB}${n - 1}`),
+        h('button', { key: 'x', class: 'icon-btn fresh-x', 'aria-label': 'Закрыть', onclick: () => closeFresh(c) }, gl(G.cross))),
+      x.tiles
+        ? h('div', { key: 'many', class: 'fresh-many-body' }, h('div', { class: 'fresh-tiles', 'aria-hidden': 'true' }, x.tiles), h('p', { class: 'fresh-note' }, x.note))
+        : h('div', { key: 'main', class: 'fresh-main' },
+          h('span', { class: 'fresh-tile' + (x.sun ? ' sun' : '') }, x.glyph),
+          h('span', { class: 'txt' }, h('span', { class: 'fresh-name' }, x.name), x.note && h('span', { class: 'fresh-note' }, x.note))),
+      x.acts && h('div', { key: 'acts', class: 'fresh-acts' }, x.acts));
+  }
+
+  // Карточка всплывает из стопки, плитка пружинит, из неё — искры цвета привычки.
+  function freshIn(el, delay) {
+    if (shownFresh.has(el.__k)) return;
+    shownFresh.add(el.__k);
+    M.anim(el, [{ opacity: 0, transform: 'translateY(18px) scale(0.94)' }, { opacity: 1, transform: 'none' }], { duration: 560, delay, easing: EASE.spring, fill: 'backwards' });
+    const tiles = [...el.querySelectorAll('.fresh-tile, .fresh-tiles .tile')], t = tiles[0];
+    tiles.forEach((x, i) => M.anim(x, [{ transform: 'scale(0.4) rotate(-14deg)' }, { transform: 'none' }],
+      { duration: 640, delay: delay + 140 + Math.min(i, 8) * 55, easing: EASE.spring, fill: 'backwards' }));
+    const color = /--item:([^;]+)/.exec(el.getAttribute('style') || '')?.[1] || 'var(--sun-2)';
+    M.burst(t, [color, 'var(--sun-1)', 'var(--sun-2)', 'var(--sun-3)'], { n: 16, spread: 0.62, delay: delay + 280, stars: 'var(--fly)' });
+  }
+
+  function closeFresh(c) {
+    M.haptic();
+    leave(root.querySelector('.fresh'), () => {
+      dropFresh(c);
+      render();
+    });
+  }
+  function dropFresh(c) {
+    if (c.kind === 'five') return cloud.seeFives(c.at);
+    for (const k of keysOf(c)) held.delete(k);
+    cloud.dismiss(...keysOf(c));
+  }
+
+  // Кнопка «Дать пять»: на карточке card — с подписью, в строке и в листе — одной ладонью.
+  function fiveBtn(p, item, card = null) {
+    const on = gaveFive(p.id, item);
+    return h('button', {
+      key: 'five', class: (card ? 'fresh-btn five' : 'five-btn') + (on ? ' on' : ''), style: card ? null : tint(p.color), 'aria-pressed': pressed(on),
+      'aria-label': `Дать пять: ${p.name}, ${item ? 'за новую привычку' : 'за закрытый день'}`, onclick: e => giveFive(p, item, e.currentTarget, card),
+    }, gl(G.palm), card && h('span', {}, on ? 'Пять!' : 'Дать пять'));
+  }
+
+  const FIVE_ENOUGH = 'На сегодня «пять» хватит — попробуй завтра';
+  function fiveSparks(el, color) {
+    M.haptic();
+    const palm = el?.querySelector('.gl');
+    M.anim(palm, [{ transform: 'none' }, { transform: 'rotate(-20deg) scale(1.4)' }, { transform: 'none' }], { duration: 460, easing: EASE.spring });
+    M.burst(palm, [color, 'var(--sun-1)', 'var(--sun-2)', 'var(--sun-3)'], { n: 14, spread: 0.5, stars: 'var(--fly)' });
+  }
+  async function giveFive(p, item, el, card) {
+    if (gaveFive(p.id, item)) return;
+    fiveSparks(el, `var(--c-${p.color})`);
+    if (card) holdFresh(card);
+    try {
+      if (!(await cloud.five(p.id, item))) toast(FIVE_ENOUGH);
+    } catch (e) {
+      toast(failText(e));
+    }
+  }
+  async function fiveBack(c, back, el) {
+    fiveSparks(el, 'var(--fly)');
+    leave(root.querySelector('.fresh'), () => {
+      dropFresh(c);
+      render();
+    });
+    try {
+      let sent = false;
+      for (const p of back) sent = (await cloud.five(p.id, '')) || sent;
+      toast(sent ? 'Пять — в ответ' : FIVE_ENOUGH);
+    } catch (e) {
+      toast(failText(e));
+    }
+  }
+
+  // «Взять себе»: чужая привычка — черновиком нового пункта с её названием, подписью, значком и цветом; дальше — под себя.
+  // Такая же уже была и убрана — возвращается своя, с историей. key — карточка, которую это закрывает.
+  function takeHabit(it, weekly, name, key = '') {
+    if (stale() || closing) return;
+    const k = D.habitKey(it.name), old = (weekly ? S.weekly : S.items).find(x => x.archivedAt && D.habitKey(x.name) === k);
+    const room = (yes, go) => {
+      if (weekly || D.activeItems(S).length < D.MAX_DAILY) return go();
+      showAlert({ title: tooMany(), msg: `Минимум должен выполняться в худший день. Всё равно ${yes.toLowerCase()}?`, yes, action: go });
+    };
+    if (old) {
+      return showAlert({
+        title: `Вернуть «${old.name}»?`, msg: 'Такой пункт у тебя уже был — вернётся со своей историей.', yes: 'Вернуть',
+        action: () => room('Вернуть', () => {
+          D.restoreItem(S, old.id);
+          if (key) cloud.dismiss(key);
+          save();
+          M.haptic();
+          const said = () => toast(`«${old.name}» — теперь вместе`);
+          if (ui.sheet) closeSheet(said);
+          else {
+            said();
+            render();
+          }
+        }),
+      });
+    }
+    room('Добавить', () => {
+      const draft = { icon: it.icon, name: it.name, note: it.note, color: it.color, beforeBed: it.beforeBed ?? null, perWeek: it.perWeek ?? 3, who: '', shared: true };
+      openSheet({ kind: 'item', id: null, weekly: !!weekly, draft, orig: JSON.stringify(draft), icons: false, from: { name, key } });
+    });
   }
 
   // ---------- план дня (v61): по Айви Ли — с вечера до шести дел по важности, утром — с первого и по порядку,
@@ -874,7 +1104,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
 
   // Герой дня: кольца, «k из n», легенда, полоса минимума и строка снизу (сон). Тот же герой — у друга:
   // sum — summaryOf его состояния, sleep: false — друг скрыл сон, кольца сна нет.
-  function heroView(sum, { sleep = true, foot = null, who = '' } = {}) {
+  function heroView(sum, { sleep = true, foot = null, who = '', back = 0 } = {}) {
     const { plan, done, k, n, closed, streak, sh, w, wc } = sum;
     const label = [`Минимум ${k} из ${n}`, sleep && (sh.n ? `сон ${sh.k} из ${sh.n} в цель` : 'сон — нет данных'),
       w && `${w.name} ${wc} из ${w.perWeek}`].filter(Boolean).join(', ');
@@ -898,6 +1128,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
         h('span', { key: id, class: 'seg' + (done.includes(id) ? ' on' : ''), style: `--i:${i};--n:${plan.length}` }, h('i', { class: 'seg-fill' })))),
       // Закрытый день — голос за главное «я» (v61): «63-й голос за · дисциплинированный человек».
       closed && who && heroWho(who),
+      closed && back > 0 && heroBack(back, streak),
       foot && [h('div', { key: 'line', class: 'hero-line' }), foot]);
   }
 
@@ -906,6 +1137,14 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const n = D.whoCount(S, who, today), round = D.isVoteMilestone(n);
     return h('p', { key: 'who', class: 'hero-who' + (round ? ' round' : ''), 'data-enter': 'pop' }, h('span', { class: 'hw-star' }, gl(STAR)),
       h('span', { class: 'hw-txt' }, h('span', { class: 'hw-over' }, `${n}-й голос за${round ? ' — круглое число' : ''}`), h('b', {}, who)));
+  }
+
+  // Возвращение (v64): закрытый день после пропуска — самое трудное в привычке, поэтому он виден отдельной строкой,
+  // а праздник крупнее. run — сколько пропусков подряд кончилось вчера.
+  function heroBack(run, streak) {
+    return h('p', { key: 'back', class: 'hero-who hero-back', 'data-enter': 'pop' }, h('span', { class: 'hw-star' }, gl(G.flame)),
+      h('span', { class: 'hw-txt' }, h('span', { class: 'hw-over' }, 'возвращение'), h('b', {}, run > 1 ? `Снова в строю после ${run}${NB}${plural(run, ['дня', 'дней', 'дней'])} паузы`
+        : streak > 1 ? 'Не два пропуска подряд — серия жива' : 'Снова в строю — пропуск не повторился')));
   }
 
   // Строка сна в герое. Днём — сколько сна по шагу и подъём, вечером — живой отсчёт до отбоя и до «телефона на кухню».
@@ -941,11 +1180,20 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       gl(ICONS.moon[1]), h('span', { class: 'sl' }, line1, line2, last));
   }
 
-  function itemRow(it, isDone, date, extra) {
+  // «Вместе» (v64): у кого такая же привычка — аватары перед отметкой. Сделано сегодня — в цвете, ещё нет — бледно.
+  function togetherMark(list) {
+    if (!list?.length) return null;
+    const shown = list.slice(0, 3), more = list.length - shown.length;
+    return h('span', { class: 'tog', role: 'img', 'aria-label': `вместе: ${list.map(x => x.person.name + (x.done ? ' — сделано' : '')).join(', ')}` },
+      shown.map(x => avatar(x.person.name, x.person.code, 'avatar-xs' + (x.done ? '' : ' wait'), x.person.color)),
+      more > 0 && h('i', { class: 'tog-n' }, `+${more}`));
+  }
+
+  function itemRow(it, isDone, date, extra, tog) {
     return h('button', {
       key: it.id, class: 'row' + (isDone ? ' done' : ''), style: tint(it.color), 'aria-pressed': pressed(isDone), 'data-flip': '',
       ...M.holdable(e => toggle(date, it.id, e?.currentTarget), () => openItem(it.id, S.weekly.includes(it))),
-    }, tile(it.icon), txt(it.name, [it.note, extra].filter(Boolean).join(' · ')), h('span', { class: 'check' }, gl(G.check, '', 1)));
+    }, tile(it.icon), txt(it.name, [it.note, extra].filter(Boolean).join(' · ')), togetherMark(tog), h('span', { class: 'check' }, gl(G.check, '', 1)));
   }
 
   function toggle(date, id, el) {
@@ -957,7 +1205,11 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     M.haptic();
     commit();
     showVote(v, el, it?.color);
-    if (date === today && !was && D.status(S, today, today) === 'closed') celebrate();
+    if (date === today && !was && D.status(S, today, today) === 'closed') {
+      const all = groupClosed(); // своим днём закрыли день всей группы (v64)
+      celebrate(all);
+      if (all) toast('День закрыт у всей группы');
+    }
   }
 
   // ---------- «Кто я» (v61): по Клиру каждое действие — голос за того, кем становишься. Отметка привычки с «я» —
@@ -1115,12 +1367,12 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   // Праздник закрытия дня: толчок колец, конфетти цветами пунктов со звёздами, огонёк серии; «я» дня всплывает
   // в герое (data-enter). Сам переход героя
   // в закатный и волна света по полосе — CSS (класс closed). Всего ≈ 1,3 с, один раз, без звука.
-  function celebrate() {
+  function celebrate(all = false) {
     if (!M.motion()) return;
     const { streak } = D.history(S, today);
     const theme = D.skyOf(S.ui.theme, today);
-    // Крупнее — на круглой серии и на круглом голосе за «я» дня (v61).
-    const big = D.isMilestone(streak) || (!!S.dayWho && D.isVoteMilestone(D.whoCount(S, S.dayWho, today)));
+    // Крупнее — на круглой серии и на круглом голосе за «я» дня (v61), после пропуска и когда день закрыт у всей группы (v64).
+    const big = all || D.missRun(S, today) > 0 || D.isMilestone(streak) || (!!S.dayWho && D.isVoteMilestone(D.whoCount(S, S.dayWho, today)));
     const colors = D.activeItems(S).map(i => `var(--c-${i.color})`).concat(['var(--sun-1)', 'var(--sun-2)', 'var(--sun-3)']);
     const pulse = (el, delay) => M.anim(el, [{ transform: 'none' }, { transform: 'scale(1.07)' }, { transform: 'none' }], { duration: 600, delay });
     // День закрыли из листа дня — салют от его колец, герой за листом не виден.
@@ -1140,13 +1392,13 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       { duration: 520, delay: 560, easing: EASE.spring });
   }
 
-  function weekRow(it) {
+  function weekRow(it, tog) {
     const c = D.weekCount(S, it.id, today);
     const mine = (S.weekMarks[it.id] || []).includes(today);
     return h('button', {
       key: it.id, class: 'row', style: tint(it.color), 'aria-pressed': pressed(mine), 'data-flip': '', 'data-wk': it.id,
       ...M.holdable(e => weekToggle(it, e?.currentTarget), () => openItem(it.id, true)),
-    }, tile(it.icon), txt(it.name, it.note),
+    }, tile(it.icon), txt(it.name, it.note), togetherMark(tog),
     h('span', { class: 'wk' },
       h('span', { class: 'wk-label roll' + (mine ? ' today' : ''), 'data-roll': '' }, mine ? `✓ ${c} из ${it.perWeek}` : `${c} из ${it.perWeek}`),
       h('span', { class: 'pills', 'aria-hidden': 'true' }, Array.from({ length: Math.min(7, Math.max(it.perWeek, c)) }, (_, i) =>
@@ -1284,21 +1536,30 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       right = h('button', { class: 'sheet-act right', onclick: () => closeSheet() }, 'Готово');
       body = daySheet(sh);
     } else if (sh.kind === 'friend') {
-      const f = sh.id !== 'me' && cloud.cache?.friends.find(x => x.id === sh.id);
-      titleText = sh.id === 'me' ? cloud.me.name : f ? f.name : 'Друг';
+      titleText = sh.id === 'me' ? cloud.me.name : findPerson(sh.id)?.name || 'Друг';
       left = h('span');
       right = h('button', { class: 'sheet-act right', onclick: () => closeSheet() }, 'Готово');
       body = friendSheet(sh);
     } else if (sh.kind === 'add') {
       titleText = 'Добавить друга';
-      right = h('button', { class: 'sheet-act right', id: 'sheet-done', disabled: sh.busy || !CODE_RE.test(cleanCode(sh.code)), onclick: () => sendRequest(sh) },
-        sh.busy ? 'Отправляю…' : 'Отправить');
+      right = h('button', { class: 'sheet-act right', id: 'sheet-done', disabled: sh.busy || !codeOk(sh.code), onclick: () => sendRequest(sh) }, addLabel(sh));
       body = addSheet(sh);
     } else if (sh.kind === 'who') {
       titleText = 'Кто я';
       left = h('span');
       right = h('button', { class: 'sheet-act right', onclick: () => closeSheet() }, 'Готово');
       body = whoSheet(sh);
+    } else if (sh.kind === 'group-new') {
+      titleText = 'Новая группа';
+      right = h('button', { class: 'sheet-act right', id: 'sheet-done', disabled: sh.busy || !cleanGroupName(sh.draft.name), onclick: () => createGroup(sh) },
+        sh.busy ? 'Создаю…' : 'Создать');
+      body = groupNewSheet(sh);
+    } else if (sh.kind === 'group') {
+      titleText = cloud.group?.name || 'Группа';
+      left = h('span');
+      right = h('button', { class: 'sheet-act right', id: 'sheet-done', disabled: sh.busy || !cleanGroupName(sh.draft.name), onclick: () => saveGroup(sh) },
+        sh.busy ? 'Сохраняю…' : 'Готово');
+      body = groupSheet(sh);
     } else if (sh.kind === 'privacy') {
       titleText = 'Что видят друзья';
       left = h('span');
@@ -1360,6 +1621,8 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const phone = D.activeItems(S).find(i => i.beforeBed);
     const w = D.firstWeekly(S);
     const wc = w ? D.weekCount(S, w.id, W) : 0;
+    const helps = D.helps(S, today); // «Что помогает» (v64): к шагу сна — факт, к «1%» — подсказка про слабое звено
+    const hints = [...(helps?.weak ? [`Упростить «${helps.weak.item.name}» на один шаг`] : []), ...HINTS];
     const area = (label, key) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label),
       h('textarea', { class: 'area', rows: 1, value: dr[key], placeholder: 'одной-двумя фразами', oninput: e => { dr[key] = e.target.value; autosize(e.target); } }));
     const hours = bed => `${dur(D.sleepFor(bed, S.sleep.goalWake))} сна`;
@@ -1395,6 +1658,8 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
           : [h('b', {}, `В цель ${sum.K} из ${sum.mornings.length}`),
             sum.avgBed && h('span', { class: 't2' }, ` · отбой в среднем${NB}${sum.avgBed}`),
             sum.avgDur && h('span', { class: 't2' }, ` · сон${NB}${dur(sum.avgDur)}`)]),
+        helps?.sleep && h('p', { key: 'fact', class: 'rv-line rv-fact' },
+          `За ${helpsSpan(helps.n)}: после ночи в${NB}цель день закрыт ${helps.sleep.hit[0]}${NB}${plural(helps.sleep.hit[0], ['раз', 'раза', 'раз'])} из${NB}${helps.sleep.hit[1]}, после поздней${NB}— ${helps.sleep.late.join(` из${NB}`)}.`),
         p.options.map(o => h('button', {
           key: o.choice, class: 'opt' + (o.choice === p.recommended ? ' rec' : ''), 'aria-pressed': pressed(o.choice === sh.choice),
           onclick: () => { sh.choice = o.choice; M.haptic(); render(); },
@@ -1415,7 +1680,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
           class: 'one-input', value: dr.improvement, maxlength: 500, placeholder: 'Одно маленькое улучшение',
           'aria-label': '1% на следующую неделю', oninput: e => (dr.improvement = e.target.value),
         }),
-        h('div', { class: 'chips' }, HINTS.map(t => h('button', {
+        h('div', { class: 'chips' }, hints.map(t => h('button', {
           key: t, class: 'chip chip-hint', 'aria-pressed': pressed(dr.improvement === t), onclick: () => { dr.improvement = t; render(); },
         }, t)))),
       h('button', {
@@ -1604,6 +1869,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const st = sh.id ? (sec ? D.secStats(S, sh.id, today) : D.itemStats(S, sh.id, today)) : null;
     return [
       sec && h('p', { key: 'sec-sub', class: 'sheet-sub' }, `Раздел «${sec.name}» · отдельно от минимума`),
+      sh.from && h('p', { key: 'from', class: 'sheet-sub' }, `${sh.from.name} делится привычкой — поправь под себя`),
       h('div', { key: 'preview', class: 'preview', style: tint(d.color) },
         h('span', { class: 'tile' }, icon(d.icon)),
         h('p', { class: 'pv-name' }, d.name.trim() || placeholder),
@@ -1643,7 +1909,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
             }, m % 60 === 0 ? `${m / 60}${NB}ч` : `${m}${NB}мин`))))),
       !sec && 'shared' in d && h('section', { key: 'shared', class: 'group group-gap-l', 'data-flip': '' }, h('button', {
         class: 'switch-row', role: 'switch', 'aria-checked': pressed(d.shared), onclick: () => set('shared', !d.shared),
-      }, txt('Видно друзьям', d.shared ? 'друзья видят название и отметки' : `друзья видят «${HIDDEN_NAME}» — отметки считаются`),
+      }, txt('Видно друзьям', d.shared ? (sh.id ? 'друзья видят название и отметки' : 'новая привычка появится у них на «Сегодня»') : `друзья видят «${HIDDEN_NAME}» — отметки считаются`),
       h('span', { class: 'switch', 'aria-hidden': 'true' }))),
       sh.id && !sec && !sh.weekly && freqBlock(sh),
       sh.id && h('section', { key: 'remove', class: 'group group-gap-l', 'data-flip': '' }, h('button', { class: 'row row-t row-danger', onclick: () => removeItem(sh) },
@@ -1881,9 +2147,12 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     else id = D.addItem(S, sh.draft, sh.weekly, today)?.id;
     // Видимость — до сохранения: первый же снимок с этим пунктом уже его скрывает.
     if (id && 'shared' in sh.draft && cloud.joined) cloud.setHidden(id, !sh.draft.shared);
+    if (sh.from?.key) cloud.dismiss(sh.from.key);
     save();
     M.haptic();
-    closeSheet();
+    const name = D.findItem(S, id)?.name;
+    const said = sh.from ? `«${name}» — теперь вместе` : !sh.id && sh.draft.shared && people().length ? `«${name}» — друзья увидят на «Сегодня»` : '';
+    closeSheet(said ? () => toast(said) : null);
   }
 
   function removeItem(sh) {
@@ -1949,6 +2218,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
         h('p', { class: 'rule' }, 'Один пропуск прощается, два подряд — серия с нуля. Тапни день — увидишь детали.')),
       secH('h-week', 'Эта неделя'),
       h('section', { key: 'week', class: 'group rv-card', 'data-flip': '' }, weekRings(), dotsLegend(w), weekStats(mon, w)),
+      helpsCard(),
       whoProgress(),
       secH('h-sleep', `Сон · 14${NB}ночей`),
       sleepSection({ sel: ui.chartSel, onPick: d => { ui.chartSel = ui.chartSel === d ? null : d; } }),
@@ -1981,6 +2251,30 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       }) : h('p', { class: 'empty' }, 'Закрытых недель пока нет')),
     ];
   }
+
+  // «Что помогает» (v64): закрытые дни после ночи в цель и после поздней — двумя полосами, и пункт, которого чаще всего
+  // нет в пропусках. Правила — domain.js → helps: слабая связь не показывается вовсе, а подпись говорит, что это связь.
+  const helpsSpan = n => (n < D.HELPS_DAYS ? days(n) : `8${NB}недель`);
+  function helpsCard() {
+    const x = D.helps(S, today);
+    if (!x || !(x.sleep || x.weak)) return null;
+    const bar = (label, [a, n], cls) => h('div', { class: 'hb' },
+      h('span', { class: 'hb-l' }, label), h('span', { class: 'hb-v' }, h('b', {}, `${Math.round((a / n) * 100)}%`), ` · ${a} из ${n}`),
+      h('span', { class: 'hb-track' }, h('i', { class: `hb-fill ${cls}`, style: `--p:${(a / n).toFixed(3)}` })));
+    return [
+      secH('h-helps', 'Что помогает', h('span', { class: 'sec-aside' }, helpsSpan(x.n))),
+      h('section', { key: 'helps', class: 'group helps', 'data-flip': '' },
+        x.sleep && h('div', { key: 'sleep', class: 'row row-s helps-sleep', style: tint('indigo') }, tile('moon'), h('span', { class: 'txt' },
+          h('span', { class: 'name' }, 'Сон в цель — день закрывается чаще'),
+          h('span', { class: 'hbs', 'data-reveal': '', 'data-stagger': 'grow-x', 'data-stagger-sel': '.hb-fill', 'data-step': '120' },
+            bar('после ночи в цель', x.sleep.hit, 'ok'), bar('после поздней', x.sleep.late, 'late')))),
+        x.weak && h('button', { key: 'weak', class: 'row row-s', style: tint(x.weak.item.color), onclick: () => openItem(x.weak.item.id, false) },
+          tile(x.weak.item.icon), txt(`Слабое звено — «${x.weak.item.name}»`, weakNote(x.weak)), chev())),
+      h('p', { key: 'helps-foot', class: 'sec-foot', 'data-flip': '' }, 'Это связь по твоим отметкам, а не доказанная причина, — подсказка, что пробовать первым.'),
+    ];
+  }
+  const weakNote = ({ out, of, solo }) => `без отметки в ${out} из ${of} ${plural(of, ['пропуска', 'пропусков', 'пропусков'])}` +
+    (solo ? ` · ${days(solo)} не ${plural(solo, ['закрылся', 'закрылись', 'закрылись'])} только из-за него` : '');
 
   // Неделя цифрами под кольцами (v60): закрытые дни, ночи в цель и первый счётчик — с понедельника по сегодня.
   function weekStats(mon, w) {
@@ -2153,14 +2447,14 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
 
   function raceCard() {
     if (!cloud.joined) return null;
-    const friends = (cloud.cache?.friends || []).map(f => ({ id: f.id, name: f.name, v: friendView(f) })).filter(p => p.v);
+    const friends = people().map(p => ({ id: p.id, name: p.name, v: p.view })).filter(p => p.v); // друзья и группа (v64)
     const me0 = friends.length ? myView() : null;
     if (!me0) return null;
     const wd = D.weekday(today), results = wd === 0;
     const monday = D.addDays(D.weekStart(today), results ? -7 : 0);
-    const people = ranked([{ id: 'me', me: true, name: 'Ты', v: me0 }, ...friends].map(p => ({ ...p, ...weekScore(p.v, monday) })));
-    const top = people[0].score, me = people.find(p => p.me);
-    const shown = people.slice(0, RACE_ROWS);
+    const racers = ranked([{ id: 'me', me: true, name: 'Ты', v: me0 }, ...friends].map(p => ({ ...p, ...weekScore(p.v, monday) })));
+    const top = racers[0].score, me = racers.find(p => p.me);
+    const shown = racers.slice(0, RACE_ROWS);
     if (!shown.includes(me)) shown[RACE_ROWS - 1] = me;
     let note = '';
     if (results) {
@@ -2168,7 +2462,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       const prev = weekScore(me0, D.addDays(monday, -7)).score;
       note = me.score > prev ? `+${me.score - prev} к${NB}прошлой` : me.score === prev ? 'как на прошлой' : `прошлая${NB}—${NB}${prev}`;
     } else if (top > 0) {
-      const rival = Math.max(...people.filter(p => !p.me).map(p => p.score));
+      const rival = Math.max(...racers.filter(p => !p.me).map(p => p.score));
       note = me.score > rival ? `впереди на${NB}${me.score - rival}` : me.score === rival ? 'вровень' : `до лидера${NB}${top - me.score}`;
     }
     const leg = (cls, d, label) => h('span', {}, gl(d, 'rk-ic ' + cls), label);
@@ -2235,10 +2529,19 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   const calDate = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
   const AV = ['red', 'orange', 'green', 'teal', 'blue', 'indigo', 'purple', 'pink'];
   // Аватар — первая буква имени; цвет — от кода, чтобы друзья различались и не менялись местами цветом.
-  const avatar = (name, code, cls = '') => h('span', {
-    class: 'avatar ' + cls, 'aria-hidden': 'true',
-    style: tint(AV[[...String(code || name || '?')].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AV.length]),
-  }, (String(name || '?').trim().charAt(0) || '?').toLocaleUpperCase('ru'));
+  const codeColor = seed => AV[[...String(seed || '?')].reduce((a, ch) => a + ch.charCodeAt(0), 0) % AV.length];
+  const avatar = (name, code, cls = '', color = codeColor(code || name)) => h('span', { class: 'avatar ' + cls, 'aria-hidden': 'true', style: tint(color) },
+    ([...String(name || '?').trim()][0] || '?').toLocaleUpperCase('ru'));
+
+  // Все, чей прогресс виден (v64): друзья и участники группы — со снимком, прочитанным один раз, и своим цветом.
+  // Цвет в группе — по порядку входа: дуга общего кольца, строка картины, аватар на «Сегодня»; вне группы — от кода.
+  const GROUP_COLORS = ['orange', 'blue', 'green', 'purple', 'red', 'teal', 'pink', 'indigo'];
+  function colorOf(id, seed) {
+    const i = cloud.group ? cloud.group.members.findIndex(m => m.id === id) : -1;
+    return i < 0 ? codeColor(seed) : GROUP_COLORS[i % GROUP_COLORS.length];
+  }
+  const people = () => (cloud.joined ? cloud.people : []).map(p => ({ ...p, view: friendView(p), color: colorOf(p.id, p.code || p.name) }));
+  const findPerson = id => people().find(p => p.id === id) || null;
   const lockTile = () => h('span', { class: 'tile', style: tint('gray') }, gl(G.lock));
 
   // «только что», «5 мин назад», «в 18:52», «вчера в 23:10», «18 октября» — по часам сервера.
@@ -2288,80 +2591,358 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const head = topbar(h('p', { class: 'overline' }, over), h('span', {}, 'Друзья'),
       c.joined && h('button', { class: 'icon-btn head-icon', 'aria-label': 'Добавить друга', onclick: openAdd }, gl(G.personAdd)));
     if (!c.joined) return [head, title('Друзья'), joinView()];
-    const friends = cache?.friends || [], incoming = cache?.incoming || [], outgoing = cache?.outgoing || [];
+    const incoming = cache?.incoming || [], outgoing = cache?.outgoing || [];
+    const list = people(), group = groupPeople(list), friends = list.filter(p => !p.member); // участники группы — в ней, не дважды
+    const row = (p, face) => (p.me ? friendRow({ key: 'me', name: c.me.name, v: p.view, sub: 'это ты', face, onClick: () => openFriend('me') })
+      : friendRow({ key: p.id, name: p.name, v: p.view, sub: seenText(p.seenAt), face, five: p, onClick: () => openFriend(p.id) }));
     return [
       head,
       title('Друзья'),
-      codeCard(),
+      !group.length && codeCard(),
       incoming.length > 0 && [secH('h-asks', 'Запросы'), h('section', { key: 'asks', class: 'group', 'data-flip': '' }, incoming.map(askRow))],
-      secH('h-friends', 'Сегодня'),
+      group.length > 0 && groupBlocks(group, row),
+      secH('h-friends', !group.length ? 'Сегодня' : friends.length ? 'Ещё друзья' : 'Друзья'),
       h('section', { key: 'friends', class: 'group list-friends', 'data-flip': '' },
-        friendRow({ key: 'me', name: c.me.name, v: myView(), sub: 'это ты', onClick: () => openFriend('me') }),
-        friends.map(f => friendRow({ key: f.id, name: f.name, v: friendView(f), sub: seenText(f.seenAt), onClick: () => openFriend(f.id) })),
+        !group.length && row({ me: true, view: myView() }),
+        friends.map(f => row(f)),
         h('button', { key: 'add', class: 'row row-m plus-row', 'data-flip': '', onclick: openAdd },
           h('span', { class: 'tile tile-round' }, gl(G.plus)), h('span', { class: 'name' }, 'Добавить друга'))),
-      friends.length === 0 && h('p', { key: 'f-hint', class: 'sec-foot', 'data-flip': '' }, !cache && c.status !== 'ok'
+      group.length > 0 && codeCard(),
+      !group.length && c.groups && groupPromo(),
+      list.length === 0 && !group.length && h('p', { key: 'f-hint', class: 'sec-foot', 'data-flip': '' }, !cache && c.status !== 'ok'
         ? 'Нет связи — список друзей появится, когда сервер ответит.'
         : 'Отправь свой код — его вводят у себя в «Друзьях». Или добавь друга по коду.'),
       outgoing.length > 0 && [secH('h-out', 'Ждут ответа'), h('section', { key: 'out', class: 'group', 'data-flip': '' }, outgoing.map(outRow))],
       c.stuck && h('p', { key: 'f-stuck', class: 'sec-foot err', role: 'status', 'data-flip': '' },
         'Сервер не принял твой прогресс — друзья видят прежний. Проверь названия пунктов.'),
       h('p', { key: 'f-privacy', class: 'sec-foot', 'data-flip': '' },
-        'Друзья видят минимум с отметками, сон, недельные счётчики и серию, разделы — только открытые. Разбор недели не уходит никогда. ',
+        `${c.groups ? 'Друзья и группа' : 'Друзья'} видят минимум с отметками, сон, недельные счётчики и серию, разделы — только открытые. Разбор недели не уходит никогда. `,
         h('button', { class: 'link', onclick: () => openSheet({ kind: 'privacy' }) }, 'Что видят друзья')),
     ];
   }
 
   // Строка друга: его кольца на сегодня, «k из n» или «день закрыт», когда обновлялся, огонёк серии.
-  function friendRow({ key, name, v, sub, onClick }) {
+  // face — цвет человека в группе: маленький аватар у колец; five — кому «дать пять», если его день закрыт (v64).
+  function friendRow({ key, name, v, sub, onClick, face, five }) {
     const sum = v?.sum;
     const parts = sum
       ? [{ kind: 'sun', f: sum.n ? sum.k / sum.n : 0 }, v.sleep && { kind: 'sleep', f: sum.sh.n ? sum.sh.k / sum.sh.n : 0 }, sum.w && { kind: 'train', f: sum.wc / sum.w.perWeek }].filter(Boolean)
       : [{ kind: 'sun', f: 0 }, { kind: 'sleep', f: 0 }, { kind: 'train', f: 0 }];
     const line = !sum ? 'ещё нет данных' : sum.closed ? 'день закрыт' : sum.n ? `${sum.k} из ${sum.n}` : 'минимум пуст';
-    return h('button', {
-      key, class: 'row friend', 'data-flip': '', onclick: onClick,
-      'aria-label': [name, sum && !sum.closed && sum.n ? `минимум ${line}` : line, sum && `серия ${sum.streak}`, sub].filter(Boolean).join(', '),
-    },
-    rings('f-rings', 44, [18.5, 12.5, 6.5], 5, parts),
-    h('span', { class: 'txt' }, h('span', { class: 'name strong' }, name),
-      h('span', { class: 'note' }, h('span', { class: sum?.closed ? 'f-closed' : '' }, line), sub && ` · ${sub}`)),
-    sum && h('span', { class: 'f-streak', 'aria-hidden': 'true' }, gl(G.flame), h('span', {}, String(sum.streak))),
-    chev());
+    const label = [name, sum && !sum.closed && sum.n ? `минимум ${line}` : line, sum && `серия ${sum.streak}`, sub].filter(Boolean).join(', ');
+    const own = rings('f-rings', 44, [18.5, 12.5, 6.5], 5, parts);
+    const main = [
+      face ? h('span', { key: 'face', class: 'f-face' }, own, avatar(name, '', 'avatar-xs', face)) : own,
+      h('span', { class: 'txt' }, h('span', { class: 'name strong' }, name),
+        h('span', { class: 'note' }, h('span', { class: sum?.closed ? 'f-closed' : '' }, line), sub && ` · ${sub}`)),
+      sum && h('span', { class: 'f-streak', 'aria-hidden': 'true' }, gl(G.flame), h('span', {}, String(sum.streak))),
+    ];
+    if (five && cloud.groups && sum?.closed) {
+      return h('div', { key, class: 'row friend-row', 'data-flip': '' },
+        h('button', { class: 'friend fr-open', 'aria-label': label, onclick: onClick }, main), fiveBtn(five, ''));
+    }
+    return h('button', { key, class: 'row friend', 'data-flip': '', onclick: onClick, 'aria-label': label }, main, chev());
   }
 
-  function codeCard() {
-    const code = cloud.me.code;
-    return h('section', { key: 'code', class: 'group code-card', 'data-flip': '' },
-      h('button', { class: 'code-main', 'aria-label': `Твой код: ${code.split('').join(' ')}. Скопировать`, onclick: copyCode },
-        h('span', { class: 'code-over' }, 'Твой код'),
-        h('span', { class: 'code-big' }, code),
-        h('span', { class: 'code-hint' }, 'друг вводит его у себя · тапни — скопируется')),
-      h('button', { class: 'code-share', 'aria-label': 'Поделиться кодом', onclick: shareCode }, gl(G.share)));
-  }
+  const codeCard = () => codeBox('code', 'Твой код', cloud.me.code, 'друг вводит его у себя · тапни — скопируется', copyCode, shareCode);
+  const codeBox = (key, over, code, hint, copy, share) => h('section', { key, class: 'group code-card', 'data-flip': '' },
+    h('button', { class: 'code-main', 'aria-label': `${over}: ${code.split('').join(' ')}. Скопировать`, onclick: copy },
+      h('span', { class: 'code-over' }, over),
+      h('span', { class: 'code-big' }, code),
+      h('span', { class: 'code-hint' }, hint)),
+    h('button', { class: 'code-share', 'aria-label': 'Поделиться кодом', onclick: share }, gl(G.share)));
 
-  async function copyCode() {
-    const code = cloud.me.code;
+  async function copyText(code, over) {
     try {
       await win.navigator.clipboard.writeText(code);
       M.haptic();
       toast('Код скопирован');
     } catch {
-      toast(`Твой код: ${code}`);
+      toast(`${over}: ${code}`);
     }
   }
-
-  async function shareCode() {
-    const code = cloud.me.code;
+  // Тому, у кого приложения ещё нет: как поставить и где ввести код.
+  async function shareText(text, copy) {
     const link = String(win.location.href).split(/[?#]/)[0];
     try {
-      // Другу, у которого приложения ещё нет: как поставить и где ввести код.
-      const text = `Добавь меня в «Минимуме»: мой код ${code}. Открой ссылку в Safari → «Поделиться» → «На экран „Домой“», код — на шаге «Друзья».\n${link}`;
-      if (typeof win.navigator.share === 'function') return void (await win.navigator.share({ text }));
+      if (typeof win.navigator.share === 'function') {
+        return void (await win.navigator.share({ text: `${text} Открой ссылку в Safari → «Поделиться» → «На экран „Домой“», код — на шаге «Друзья».\n${link}` }));
+      }
     } catch (e) {
       if (e?.name === 'AbortError') return;
     }
-    copyCode();
+    copy();
+  }
+  const copyCode = () => copyText(cloud.me.code, 'Твой код');
+  const shareCode = () => shareText(`Добавь меня в «Минимуме»: мой код ${cloud.me.code}.`, copyCode);
+
+  // ---------- группа (v64): до восьми человек по одному коду. Общее кольцо дня — дуга на человека, длина — его
+  // минимум сегодня; «картина недели» — пейзаж под плитками: закрытый день каждого открывает свой кусочек, картина
+  // каждую неделю новая. Складываем общее: кто не закрыл — просто закрытая плитка, без красного, мест и общей серии.
+
+  // Участники по порядку входа, я — среди них, из своего же снимка: место и цвет у всех одинаковы.
+  function groupPeople(list = people()) {
+    if (!cloud.joined || !cloud.group) return [];
+    return cloud.group.members.map(m => (m.id === cloud.me.id
+      ? { id: 'me', me: true, name: cloud.me.name, code: cloud.me.code, view: myView(), color: colorOf(m.id), since: m.since }
+      : list.find(p => p.id === m.id))).filter(Boolean);
+  }
+  const groupClosed = () => {
+    const g = groupPeople();
+    return g.length > 1 && g.every(p => p.view?.sum.closed);
+  };
+
+  function groupBlocks(list, row) {
+    const n = list.length;
+    return [
+      secH('h-group', cloud.group.name, h('button', { class: 'link', onclick: openGroup }, 'Настроить')),
+      n > 1 ? [groupHero(list), pictureCard(list)] : groupSolo(),
+      n > 1 && h('section', { key: 'group', class: 'group list-friends group-gap', 'data-flip': '' },
+        list.map(p => row(p, p.color)),
+        n < GROUP_MAX && h('button', { key: 'invite', class: 'row row-m plus-row', 'data-flip': '', onclick: shareGroup },
+          h('span', { class: 'tile tile-round' }, gl(G.personAdd)), h('span', { class: 'txt' }, h('span', { class: 'name' }, 'Позвать в группу')),
+          h('span', { class: 'value code-inline' }, cloud.group.code))),
+    ];
+  }
+
+  // Общее кольцо: parts — [{ color, f: 0…1 }] по часовой стрелке. Закрыли все — герой закатный, дуги белые.
+  function groupRing(parts, label) {
+    const c = 66, r = 54, W = 14, C = 2 * Math.PI * r, n = parts.length;
+    const gap = n > 1 ? W + 8 : 0, L = C / n - gap; // скругления дуг заходят в промежуток — видимый просвет 8
+    const arc = (cls, i, f) => svg('circle', {
+      class: cls + (f > 0 ? '' : ' zero'), cx: c, cy: c, r, 'stroke-width': W, transform: `rotate(${(-90 + ((i * (L + gap) + gap / 2) / C) * 360).toFixed(2)} ${c} ${c})`,
+      style: `--mc:var(--c-${parts[i].color});stroke-dasharray:${L.toFixed(2)}px ${C.toFixed(2)}px;stroke-dashoffset:${(L * (1 - f)).toFixed(2)}px`,
+    });
+    return svg('svg', { class: 'g-rings', viewBox: `0 0 ${2 * c} ${2 * c}`, role: label ? 'img' : null, 'aria-label': label, 'aria-hidden': label ? null : 'true', 'data-draw': '' },
+      parts.map((p, i) => {
+        const f = Math.max(0, Math.min(1, p.f || 0));
+        return [arc('tr g-tr', i, 1), arc('arc g-arc', i, f), arc('tr tr-w', i, 1), arc('arc arc-w1', i, f)];
+      }));
+  }
+
+  function groupHero(list) {
+    const n = list.length, closed = list.filter(p => p.view?.sum.closed), all = closed.length === n;
+    const f = p => (p.view?.sum.n ? p.view.sum.k / p.view.sum.n : 0);
+    return h('section', { key: 'g-hero', class: 'hero g-hero' + (all ? ' closed' : ''), style: `--p:${(closed.length / n).toFixed(3)}`, 'data-flip': '' },
+      h('span', { class: 'hero-sun', 'aria-hidden': 'true' }),
+      h('div', { class: 'hero-top' },
+        h('div', { class: 'g-ring' }, groupRing(list.map(p => ({ color: p.color, f: f(p) })), `Сегодня день закрыли ${closed.length} из ${n}`),
+          h('p', { class: 'g-count', 'aria-hidden': 'true' }, h('b', { class: 'roll', 'data-roll': '' }, String(closed.length)), h('span', {}, `из ${n}`))),
+        h('div', { class: 'hero-info' },
+          h('p', { class: 'g-title roll', 'data-roll': '' }, all ? `День закрыт у${NB}всех` : closed.length ? 'День закрыли' : 'День ещё открыт'),
+          h('div', { class: 'g-faces', role: 'img', 'aria-label': list.map(p => `${p.name}${p.view?.sum.closed ? ' — день закрыт' : ''}`).join(', ') },
+            list.map(p => {
+              const on = !!p.view?.sum.closed;
+              return h('span', { key: p.id, class: 'g-face' + (on ? ' on' : '') }, avatar(p.name, p.code, on ? '' : 'wait', p.color), on && h('i', { key: 'ok', class: 'g-ok', 'data-enter': 'pop' }, gl(G.check)));
+            })))));
+  }
+
+  // Плитки над пейзажем: rows — по человеку, семь дней. Рамка плитки — цветом карточки, поэтому картина видна кусочками.
+  function pictureGrid(rows, scene, attrs = {}) {
+    const [, layers] = PICTURES[scene];
+    return h('div', { ...attrs, class: `pic pic-${scene + 1}` + (attrs.class ? ` ${attrs.class}` : ''), style: `--rows:${rows.length}` },
+      svg('svg', { class: 'pic-bg', viewBox: '0 0 700 420', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': 'true' }, layers.map(([cls, d]) => svg('path', { class: `pl-${cls}`, d }))),
+      rows.map((r, y) => r.map((st, x) => h('span', { class: `pic-c ${st}` }, h('i', { 'data-d': String(x + y) })))));
+  }
+  const PICTURE_FROM = '2026-01-05'; // понедельник, с которого картины идут по кругу
+
+  function pictureCard(list) {
+    const views = list.map(p => p.view), mon = D.weekStart(today), wd = D.weekday(today);
+    // В понедельник — картина прошлой недели целиком (воскресенье ещё можно доотметить), со вторника — новая, как в гонке.
+    const from = cloud.group.members.map(m => m.since).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+    const old = !!from && D.logicalDate(new Date(from)) < mon;
+    const prev = groupWeek(views, D.addDays(mon, -7)), results = wd === 0 && old && prev.closed > 0;
+    const monday = results ? D.addDays(mon, -7) : mon, w = results ? prev : groupWeek(views, mon);
+    const scene = Math.floor(D.diffDays(PICTURE_FROM, monday) / 7) % PICTURES.length;
+    const all = w.all.filter(Boolean).length;
+    const label = `Картина недели — ${PICTURES[scene][0]}: открыто ${w.closed} из ${w.can}. ` +
+      list.map((p, i) => `${p.name} — ${days(w.rows[i].filter(st => st === 'closed').length)}`).join(', ');
+    return [
+      secH('h-pic', 'Картина недели', h('span', { class: 'sec-aside' }, results ? weekRange(monday) : wd === 6 ? 'последний день' : `ещё ${days(7 - wd)}`)),
+      h('section', { key: 'pic', class: 'group pic-card', 'data-flip': '' },
+        h('div', { class: 'pic-box' + (list.length > 5 ? ' many' : list.length < 4 ? ' few' : ''), role: 'img', 'aria-label': label, 'data-reveal': '' },
+          h('div', { class: 'pic-days' }, WDL.map((l, i) => h('span', { class: 'pic-wd' + (w.all[i] ? ' all' : '') + (!results && i === wd ? ' today' : '') }, l))),
+          h('div', { class: 'pic-faces' }, list.map(p => h('span', { key: p.id, class: 'pic-face' }, avatar(p.name, p.code, 'avatar-s', p.color)))),
+          pictureGrid(w.rows, scene, { key: `pic-${monday}`, 'data-stagger': 'open', 'data-stagger-sel': '.closed > i', 'data-step': '55' })),
+        h('div', { class: 'stats' },
+          stat(`${w.closed} из ${w.can}`, 'кусочков'),
+          all > 0 && stat(String(all), `${plural(all, ['день', 'дня', 'дней'])} все вместе`),
+          !results && old && prev.closed > 0 && stat(String(prev.closed), 'прошлая неделя'))),
+      h('p', { key: 'pic-foot', class: 'sec-foot', 'data-flip': '' }, results
+        ? `Новая картина — завтра. Вчерашний день ещё можно доотметить до${NB}${D.DAY_START_HOUR}:00.`
+        : 'Закрытый день открывает свой кусочек. На следующей неделе — другая картина.'),
+    ];
+  }
+
+  // В группе пока один человек: крупный код и «Поделиться».
+  function groupSolo() {
+    const { code } = cloud.group;
+    return h('section', { key: 'g-solo', class: 'hero join', 'data-flip': '' },
+      h('p', { class: 'join-title' }, 'Осталось позвать своих'),
+      h('button', { class: 'g-code', 'aria-label': `Код группы: ${code.split('').join(' ')}. Скопировать`, onclick: copyGroup }, code),
+      h('p', { class: 'join-text' }, 'Код группы вводят там же, где код друга: «Друзья» → «Добавить друга», а на новом телефоне — в первой настройке.'),
+      h('button', { class: 'btn-primary in-card', onclick: shareGroup }, 'Поделиться кодом'));
+  }
+
+  // Группы ещё нет: что это — рисунком, и две дороги.
+  function groupPromo() {
+    const demo = ['orange', 'blue', 'green', 'purple'].map((color, i) => ({ color, f: [1, 0.7, 1, 0.45][i] }));
+    const tiles = ['ccccc..', 'cc.cc..', '.cccc..', 'ccc.c..'].map(r => [...r].map(x => (x === 'c' ? 'closed' : 'none')));
+    return [
+      secH('h-group', 'Группа'),
+      h('section', { key: 'g-promo', class: 'hero join', 'data-flip': '' },
+        h('div', { class: 'g-art', 'aria-hidden': 'true' }, groupRing(demo), pictureGrid(tiles, 0, { class: 'mini-pic' })),
+        h('p', { class: 'join-title' }, 'Закрывайте дни вместе'),
+        h('p', { class: 'join-text' }, `До ${GROUP_MAX} человек по одному коду: общее кольцо дня, картина недели, а новая привычка каждого — у всех на «Сегодня».`),
+        h('button', { class: 'btn-primary in-card', onclick: openGroupNew }, 'Создать группу'),
+        h('button', { class: 'link g-have', onclick: openAdd }, 'У меня есть код')),
+    ];
+  }
+
+  const copyGroup = () => copyText(cloud.group.code, 'Код группы');
+  const shareGroup = () => shareText(`Заходи в группу «${cloud.group.name}» в «Минимуме»: код ${cloud.group.code}.`, copyGroup);
+  const GROUP_SEES = 'Все в группе видят прогресс друг друга — то же, что друзья: минимум с отметками, сон, серию и открытые разделы.';
+
+  // Код группы: сначала — чья она и кто в ней, потом подтверждение. Возвращает причину отказа или пусто.
+  // alive — спросивший экран ещё на месте; wait(on) — пока входим; done, fail — чем кончилось.
+  async function askGroup(code, { alive, wait, done, fail }) {
+    const r = await cloud.peekGroup(code);
+    if (r.status !== 'ok') return GROUP_RESULT[r.status] || FAIL.down;
+    if (!alive()) return '';
+    showAlert({
+      title: `Войти в группу «${r.name}»?`, msg: `${r.members.length ? `В ней ${andList(r.members)}. ` : ''}${GROUP_SEES}`, yes: 'Войти',
+      action: async () => {
+        wait(true);
+        let said = '', ok = false;
+        try {
+          const st = await cloud.joinGroup(code);
+          ok = st === 'joined' || st === 'already';
+          said = ok ? `Вы вместе — группа «${r.name}»` : GROUP_RESULT[st] || FAIL.down;
+        } catch (e) {
+          said = failText(e);
+        }
+        wait(false);
+        if (ok) M.haptic();
+        (ok ? done : fail)(said);
+      },
+    });
+    return '';
+  }
+
+  function openGroupNew() {
+    openSheet({ kind: 'group-new', draft: { name: '' }, orig: JSON.stringify({ name: '' }), busy: false, err: '' });
+  }
+
+  // Поле названия группы: превью и «Готово» — без перерисовки, пока печатают.
+  const groupNameInput = (sh, submit) => h('input', {
+    class: 'form-input', name: 'group-name', value: sh.draft.name, maxlength: GROUP_NAME_MAX, placeholder: 'например, Наши', autocomplete: 'off', enterkeyhint: 'done',
+    oninput: e => {
+      sh.draft.name = e.target.value;
+      const pv = root.querySelector('.sheet .pv-name');
+      if (pv) pv.textContent = cleanGroupName(sh.draft.name) || 'Новая группа';
+      const b = root.querySelector('#sheet-done');
+      if (b) b.disabled = sh.busy || !cleanGroupName(sh.draft.name);
+    },
+    onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) submit(sh); },
+  });
+
+  function groupNewSheet(sh) {
+    const pick = name => {
+      sh.draft.name = name;
+      const input = root.querySelector('.sheet input[name="group-name"]');
+      if (input) input.value = name; // поле в фокусе перерисовка не трогает — ставим сами
+      M.haptic();
+      render();
+    };
+    return [
+      h('div', { key: 'gn-pv', class: 'preview', style: tint('pink') }, h('span', { class: 'tile' }, icon('people')),
+        h('p', { class: 'pv-name' }, cleanGroupName(sh.draft.name) || 'Новая группа'), h('p', { class: 'pv-note' }, `до ${GROUP_MAX} человек по одному коду`)),
+      h('section', { key: 'gn-form', class: 'group group-gap-l' },
+        h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Название'), groupNameInput(sh, createGroup)),
+        h('div', { class: 'sub-block' }, h('div', { class: 'chips' }, GROUP_NAMES.map(name =>
+          h('button', { key: name, class: 'chip chip-hint', 'aria-pressed': pressed(sh.draft.name === name), onclick: () => pick(name) }, name))))),
+      sh.err ? h('p', { key: 'gn-err', class: 'sec-foot err', role: 'alert' }, sh.err)
+        : h('p', { key: 'gn-foot', class: 'sec-foot' }, `Потом — код, который ты скинешь своим. ${GROUP_SEES}`),
+    ];
+  }
+
+  // Действие листа группы: кнопка ждёт ответа, удача закрывает лист, причина отказа — под полем.
+  async function groupAct(sh, run, said) {
+    if (sh.busy || closing) return;
+    sh.busy = true;
+    sh.err = '';
+    render();
+    try {
+      await run();
+      sh.busy = false;
+      M.haptic();
+      return void (ui.sheet === sh ? closeSheet(() => toast(said)) : toast(said));
+    } catch (e) {
+      sh.err = failText(e);
+    }
+    sh.busy = false;
+    if (ui.sheet === sh) render();
+    else toast(sh.err);
+  }
+  const createGroup = sh => cleanGroupName(sh.draft.name) && groupAct(sh, () => cloud.createGroup(sh.draft.name), 'Группа готова — скинь своим код');
+  function saveGroup(sh) {
+    const name = cleanGroupName(sh.draft.name), g = cloud.group;
+    if (!g || name === g.name) return closeSheet();
+    if (name) groupAct(sh, () => cloud.renameGroup(name), 'Название сохранено');
+  }
+
+  function openGroup() {
+    const draft = { name: cloud.group.name };
+    openSheet({ kind: 'group', draft, orig: JSON.stringify(draft), busy: false, err: '' });
+  }
+
+  // Лист группы: название (правит тот, кто ведёт), код, участники и выход.
+  function groupSheet(sh) {
+    const g = cloud.group;
+    if (!g) return h('p', { key: 'gone', class: 'group empty first' }, 'Группы больше нет');
+    const own = g.owner === cloud.me.id, list = groupPeople();
+    return [
+      h('p', { key: 'sub', class: 'sheet-sub' }, `${list.length} из ${GROUP_MAX} человек`),
+      own && h('section', { key: 'g-form', class: 'group group-gap' }, h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Название'), groupNameInput(sh, saveGroup))),
+      sh.err && h('p', { key: 'g-err', class: 'sec-foot err', role: 'alert' }, sh.err),
+      codeBox('g-code', 'Код группы', g.code, 'по нему входят в группу · тапни — скопируется', copyGroup, shareGroup),
+      secH('g-h-people', 'Участники'),
+      h('section', { key: 'g-people', class: 'group', 'data-flip': '' }, list.map(p => h('div', { key: p.id, class: 'row row-s', 'data-flip': '' },
+        avatar(p.name, p.code, '', p.color),
+        txt(p.name, [p.me && 'это ты', (p.me ? own : p.id === g.owner) && 'ведёт группу', `в группе с${NB}${dm(calDate(new Date(g.members.find(m => m.id === (p.me ? cloud.me.id : p.id)).since)))}`].filter(Boolean).join(' · ')),
+        own && !p.me && h('button', { class: 'restore', 'aria-label': `Убрать из группы: ${p.name}`, onclick: () => askKick(p) }, 'Убрать')))),
+      h('p', { key: 'g-foot', class: 'sec-foot' }, GROUP_SEES),
+      h('section', { key: 'g-more', class: 'group group-gap-l' },
+        h('button', { class: 'row row-t row-accent', onclick: () => openSheet({ kind: 'privacy' }) }, 'Что обо мне видно'),
+        h('button', { class: 'row row-t row-danger', onclick: () => askLeaveGroup(list.length) }, 'Выйти из группы')),
+    ];
+  }
+
+  function askKick(p) {
+    showAlert({
+      title: 'Убрать из группы?', msg: `${p.name} и группа перестанут видеть прогресс друг друга. Код группы сменится: по старому уже не войти.`, yes: 'Убрать', danger: true,
+      action: async () => {
+        try {
+          await cloud.removeMember(p.id);
+        } catch (e) {
+          toast(failText(e));
+        }
+      },
+    });
+  }
+
+  function askLeaveGroup(n) {
+    showAlert({
+      title: `Выйти из группы «${cloud.group.name}»?`, yes: 'Выйти', danger: true,
+      msg: n > 1 ? 'Вы перестанете видеть прогресс друг друга — кроме тех, с кем вы ещё и друзья. Вернуться можно по коду.' : 'Здесь только ты — группа удалится.',
+      action: () => closeSheet(async () => {
+        try {
+          await cloud.leaveGroup();
+        } catch (e) {
+          toast(failText(e));
+        }
+      }),
+    });
   }
 
   const askRow = f => h('div', { key: f.id, class: 'row row-s ask', 'data-flip': '' },
@@ -2417,7 +2998,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
           ].filter(Boolean)),
           rings('join-rings ghost', 96, [41, 28.5, 16], 10, [{ kind: 'sun', f: 0.64 }, { kind: 'sleep', f: 0.82 }, { kind: 'train', f: 0.34 }])),
         h('p', { class: 'join-title' }, 'Прогресс вместе'),
-        h('p', { class: 'join-text' }, 'Обменяйтесь кодами — и видно кольца, серию, сон и изменения друг друга. Отметки остаются на телефоне, другу уходит только снимок прогресса.')),
+        h('p', { class: 'join-text' }, 'Обменяйтесь кодами или соберите группу — и видно кольца, серию, сон и новые привычки друг друга. Отметки остаются на телефоне, друзьям уходит только снимок прогресса.')),
       secH('h-join', 'Как тебя зовут'),
       h('section', { key: 'join-form', class: 'group', 'data-flip': '' },
         h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Имя'),
@@ -2464,19 +3045,27 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     openSheet({ kind: 'add', code: '', err: '', busy: false });
   }
 
+  // Один ввод на два кода (v64): 5 знаков — друг, 6 — группа. До включения друзей (первая настройка) годятся оба.
+  const isGroupCode = c => GROUP_CODE_RE.test(cleanCode(c)) && (cloud.groups || !cloud.joined);
+  const codeOk = c => CODE_RE.test(cleanCode(c)) || isGroupCode(c);
+  const addLabel = sh => (isGroupCode(sh.code) ? (sh.busy ? 'Ищу…' : 'Дальше') : sh.busy ? 'Отправляю…' : 'Отправить');
+
   function addSheet(sh) {
     const ok = () => {
       const b = root.querySelector('#sheet-done');
-      if (b) b.disabled = sh.busy || !CODE_RE.test(cleanCode(sh.code));
+      if (!b) return;
+      b.disabled = sh.busy || !codeOk(sh.code);
+      b.textContent = addLabel(sh);
     };
+    const both = cloud.groups;
     return [
       h('div', { key: 'add-pv', class: 'preview' },
         h('span', { class: 'avatar avatar-l avatar-add', 'aria-hidden': 'true' }, gl(G.personAdd)),
-        h('p', { class: 'pv-name' }, 'Код друга'),
-        h('p', { class: 'pv-note' }, `${CODE_LEN}${NB}букв и цифр — он в «Друзьях» у друга`)),
+        h('p', { class: 'pv-name' }, both ? 'Код друга или группы' : 'Код друга'),
+        h('p', { class: 'pv-note' }, both ? `у друга — ${CODE_LEN}${NB}букв и цифр, у группы — ${CODE_LEN + 1}` : `${CODE_LEN}${NB}букв и цифр — он в «Друзьях» у друга`)),
       h('section', { key: 'add-code', class: 'group code-field group-gap-l' },
         h('input', {
-          class: 'code-input', id: 'add-code', value: sh.code, maxlength: 12, placeholder: 'K7M2P', 'aria-label': 'Код друга',
+          class: 'code-input', id: 'add-code', value: sh.code, maxlength: 12, placeholder: 'K7M2P', 'aria-label': both ? 'Код друга или группы' : 'Код друга',
           autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'send',
           oninput: e => {
             sh.code = e.target.value;
@@ -2489,7 +3078,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
           onkeydown: e => e.key === 'Enter' && sendRequest(sh),
         })),
       sh.err ? h('p', { key: 'add-err', class: 'sec-foot err', role: 'alert' }, sh.err)
-        : h('p', { key: 'add-foot', class: 'sec-foot' }, 'Когда друг примет запрос, вы увидите прогресс друг друга. Если от друга уже есть запрос по твоему коду — вы друзья сразу.'),
+        : h('p', { key: 'add-foot', class: 'sec-foot' }, `Когда друг примет запрос, вы увидите прогресс друг друга. Если от друга уже есть запрос по твоему коду — вы друзья сразу.${both ? ' По коду группы сначала покажем, кто в ней.' : ''}`),
       secH('h-mine', 'Твой код'),
       h('section', { key: 'add-mine', class: 'group' },
         h('button', { class: 'row row-t', onclick: shareCode },
@@ -2499,11 +3088,21 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
 
   async function sendRequest(sh) {
     const code = cleanCode(sh.code);
-    if (!CODE_RE.test(code) || sh.busy || closing) return;
+    if (!codeOk(code) || sh.busy || closing) return;
     sh.busy = true;
     sh.err = '';
     render();
     try {
+      if (isGroupCode(code)) {
+        sh.err = await askGroup(code, {
+          alive: () => ui.sheet === sh && !closing,
+          wait: on => { sh.busy = on; if (ui.sheet === sh) render(); },
+          done: said => (ui.sheet === sh ? closeSheet(() => toast(said)) : toast(said)),
+          fail: said => { sh.err = said; if (ui.sheet === sh) render(); else toast(said); },
+        });
+        sh.busy = false;
+        return void (ui.sheet === sh && render());
+      }
       const r = await cloud.request(code);
       sh.busy = false;
       if (r === 'sent' || r === 'friends') {
@@ -2524,23 +3123,24 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     else if (sh.err) toast(sh.err);
   }
 
-  function openFriend(id) {
-    openSheet({ kind: 'friend', id, chartSel: null });
+  // take — сразу с «+» у того, чего у тебя нет (v64).
+  function openFriend(id, take = false) {
+    openSheet({ kind: 'friend', id, take, chartSel: null });
   }
 
   // Лист друга (или «Я» — как тебя видят друзья): тот же герой, неделя, цепь и сон, что у тебя, — только из его снимка.
   function friendSheet(sh) {
     const me = sh.id === 'me';
-    const f = me ? null : cloud.cache?.friends.find(x => x.id === sh.id);
+    const f = me ? null : findPerson(sh.id);
     if (!me && !f) return h('p', { key: 'gone', class: 'group empty first' }, 'Этого друга больше нет в списке');
-    const v = me ? myView() : friendView(f);
+    const v = me ? myView() : f.view;
     const sub = me ? 'так тебя видят друзья'
-      : [`обновлено ${seenText(f.seenAt)}`, f.since && `друзья с${NB}${dm(calDate(new Date(f.since)))}`].filter(Boolean).join(' · ');
+      : [`обновлено ${seenText(f.seenAt)}`, f.since && `${!f.friend ? 'вместе в группе' : f.member ? 'вместе' : 'друзья'} с${NB}${dm(calDate(new Date(f.since)))}`].filter(Boolean).join(' · ');
     if (!v) {
       return [
         h('p', { key: 'sub', class: 'sheet-sub' }, sub),
         h('p', { key: 'none', class: 'group empty first' }, 'Данных пока нет — прогресс появится, когда друг откроет приложение.'),
-        removeFriendRow(f),
+        !me && f.friend && removeFriendRow(f),
       ];
     }
     const { F, today: day, sum } = v;
@@ -2550,19 +3150,28 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const feed = changes(v);
     const total = Math.max(1, D.diffDays(F.since, day) + 1);
     const locked = id => v.hidden.has(id);
+    // «Взять себе» (v64): в строках вместо отметок — «+», у тех же, что есть у тебя, — «есть»; «Отметки» — обратно.
+    const free = !me && [...sum.plan.map(id => D.findItem(F, id)), ...weekly].some(it => it && !locked(it.id) && !mineBy(it.name));
+    const take = !!sh.take && free;
+    const takeLink = key => free && h('button', { key, class: 'link', onclick: () => { sh.take = !take; render(); } }, take ? 'Отметки' : 'Взять себе');
+    const takeRow = (it, wk) => (locked(it.id) ? h('div', { key: it.id, class: 'row static', style: tint(it.color) }, lockTile(), txt(it.name, it.note))
+      : mineBy(it.name) ? h('div', { key: it.id, class: 'row static', style: tint(it.color) }, tile(it.icon), txt(it.name, it.note), h('span', { class: 'value' }, 'есть'))
+        : h('button', { key: it.id, class: 'row take-row', style: tint(it.color), 'aria-label': `Взять себе: ${it.name}`, onclick: () => takeHabit(it, wk, f.name) },
+          tile(it.icon), txt(it.name, it.note), h('span', { class: 'take-plus' }, gl(G.plus))));
     return [
       h('p', { key: 'sub', class: 'sheet-sub' }, sub),
       heroView(sum, { sleep: v.sleep, foot: v.sleep && friendSleepLine(F, day, step) }),
+      !me && cloud.groups && sum.closed && fiveRow(f),
       h('section', { key: 'f-stats', class: 'group rv-card group-gap', 'data-flip': '' }, h('div', { class: 'stats' },
         stat(String(sum.streak), `${plural(sum.streak, ['день', 'дня', 'дней'])} подряд`),
         stat(String(sum.best), 'рекорд'),
         stat(String(total), `${plural(total, ['день', 'дня', 'дней'])} в${NB}системе`))),
-      secH('f-h-min', 'Минимум сегодня'),
+      secH('f-h-min', 'Минимум сегодня', takeLink('take')),
       sum.n > 0
         ? h('section', { key: 'f-min', class: 'group', 'data-flip': '' }, sum.plan.map(id => D.findItem(F, id)).filter(Boolean).map(it =>
-          staticRow(it, sum.done.includes(it.id), locked(it.id), v.sleep && !locked(it.id) && it.beforeBed ? `до${NB}${D.deadline(step, it.beforeBed)}` : '')))
+          take ? takeRow(it, false) : staticRow(it, sum.done.includes(it.id), locked(it.id), v.sleep && !locked(it.id) && it.beforeBed ? `до${NB}${D.deadline(step, it.beforeBed)}` : '')))
         : h('p', { key: 'f-empty', class: 'group empty' }, 'Минимум пуст'),
-      weekly.length > 0 && [secH('f-h-week', 'На неделе'), h('section', { key: 'f-week', class: 'group', 'data-flip': '' }, weekly.map(it => staticWeekRow(it, F, day, locked(it.id))))],
+      weekly.length > 0 && [secH('f-h-week', 'На неделе'), h('section', { key: 'f-week', class: 'group', 'data-flip': '' }, weekly.map(it => (take ? takeRow(it, true) : staticWeekRow(it, F, day, locked(it.id)))))],
       friendSections(F, day),
       secH('f-h-days', 'Эта неделя'),
       h('section', { key: 'f-days', class: 'group rv-card', 'data-flip': '' }, weekRings({ st: F, day, onTap: null }), dotsLegend(D.firstWeekly(F), v.sleep)),
@@ -2573,8 +3182,16 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       me
         ? [h('p', { key: 'me-foot', class: 'sec-foot' }, 'Разбор недели сюда не попадает, разделы — только открытые. Скрытый пункт друзья видят как «Личный пункт».'),
           h('section', { key: 'me-privacy', class: 'group group-gap-l' }, h('button', { class: 'row row-t row-accent', onclick: () => openSheet({ kind: 'privacy' }) }, 'Что видят друзья'))]
-        : removeFriendRow(f),
+        : f.friend && removeFriendRow(f),
     ];
+  }
+
+  // День друга закрыт — «дать пять» прямо под героем, раз в день (v64).
+  function fiveRow(f) {
+    const on = gaveFive(f.id, '');
+    return h('section', { key: 'f-five', class: 'group group-gap', 'data-flip': '' }, h('button', {
+      class: 'row row-t row-five' + (on ? ' on' : ''), style: tint(f.color), 'aria-pressed': pressed(on), onclick: e => giveFive(f, '', e.currentTarget),
+    }, gl(G.palm), h('span', { class: 'name' }, on ? 'Пять за сегодня — есть' : 'Дать пять за закрытый день')));
   }
 
   // Открытые другом разделы: сегодняшние отметки цветом пункта и «Что сделано», только для чтения.
@@ -2655,7 +3272,8 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
 
   function askUnfriend(f) {
     showAlert({
-      title: 'Удалить из друзей?', msg: `${f.name} и ты перестанете видеть прогресс друг друга. Вернуть — только снова по коду.`,
+      title: 'Удалить из друзей?', msg: f.member ? `Вы останетесь в одной группе — ${f.name} и ты видите прогресс друг друга, пока вы в ней.`
+        : `${f.name} и ты перестанете видеть прогресс друг друга. Вернуть — только снова по коду.`,
       yes: 'Удалить', danger: true,
       action: () => closeSheet(async () => {
         try {
@@ -2710,7 +3328,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       h('section', { key: 'p-more', class: 'group' },
         shareSwitch('sleep', p.sleep, 'Сон', 'отбой, подъём, шаг отбоя и график ночей'),
         shareSwitch('onepct', p.onepct, '1% недели', 'улучшение, которое выбираешь на итогах')),
-      h('p', { key: 'p-foot', class: 'sec-foot' }, 'Разбор недели — «что получилось», «что нет», «чему научила неделя» — друзьям не уходит никогда. Ещё друзья видят, когда твой прогресс обновлялся, и твой часовой пояс — по нему считается твой день.'),
+      h('p', { key: 'p-foot', class: 'sec-foot' }, 'Разбор недели — «что получилось», «что нет», «чему научила неделя» — друзьям не уходит никогда. Ещё друзья видят, когда твой прогресс обновлялся, и твой часовой пояс — по нему считается твой день.' + (cloud.groups ? ' Группа видит то же, что друзья.' : '')),
       h('section', { key: 'p-me', class: 'group group-gap-l' }, h('button', { class: 'row row-t row-accent', onclick: () => openFriend('me') }, 'Как меня видят друзья')),
     ];
   }
@@ -2762,7 +3380,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
 
   function askLeave() {
     showAlert({
-      title: 'Выключить друзей?', msg: 'Твой снимок и все дружбы сотрутся с сервера — друзья перестанут тебя видеть. Отметки на телефоне не изменятся.',
+      title: 'Выключить друзей?', msg: `Твой снимок и все дружбы${cloud.group ? ', и место в группе' : ''} сотрутся с сервера — друзья перестанут тебя видеть. Отметки на телефоне не изменятся.`,
       yes: 'Выключить', danger: true,
       action: async () => {
         try {
@@ -2775,7 +3393,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     });
   }
 
-  // Сервер ответил — перерисовать, но не посреди закрытия листа и не под открытым барабаном времени.
+  // Сервер ответил или пора показать подсказку — перерисовать, но не посреди закрытия листа и не под открытым барабаном времени.
   function cloudChanged(delay = 0) {
     win.clearTimeout(cloudTimer);
     cloudTimer = win.setTimeout(() => {
@@ -2786,7 +3404,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   }
 
   // Пока на экране «Друзья» или гонка на «Сегодня» — свежие данные друзей раз в минуту.
-  const racing = () => !S.ui.setup && ui.tab === 'today' && (cloud.cache?.friends || []).some(f => f.snapshot);
+  const racing = () => !S.ui.setup && ui.tab === 'today' && cloud.joined && cloud.people.some(f => f.snapshot);
   function pollFriends() {
     win.clearTimeout(friendsTimer);
     friendsTimer = 0;
@@ -3409,10 +4027,10 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
         rings('join-rings', 96, [41, 28.5, 16], 10, [{ kind: 'sun', f: 0.72 }, { kind: 'sleep', f: 0.5 }, { kind: 'train', f: 0.3 }]),
         rings('join-rings ghost', 96, [41, 28.5, 16], 10, [{ kind: 'sun', f: 0.64 }, { kind: 'sleep', f: 0.82 }, { kind: 'train', f: 0.34 }])),
       h('p', { class: 'join-title' }, 'Прогресс вместе'),
-      h('p', { class: 'join-text' }, 'Обменяйтесь кодами — и видно кольца, серию и сон друг друга, а на «Сегодня» появится гонка недели.'));
+      h('p', { class: 'join-text' }, 'Обменяйтесь кодами или войдите в группу — и видно кольца, серию и сон друг друга, а на «Сегодня» — гонка недели и новые привычки друзей.'));
     const codeInput = (id, enter) => h('input', {
       class: 'form-input code-mini', id, name: 'friend-code', value: st.code, maxlength: 12, placeholder: cloud.joined ? `${CODE_LEN}${NB}букв и цифр` : 'если есть',
-      autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', 'aria-label': 'Код друга',
+      autocapitalize: 'characters', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'go', 'aria-label': 'Код друга или группы',
       oninput: e => {
         st.code = e.target.value;
         st.err = '';
@@ -3437,26 +4055,27 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
               },
               onkeydown: e => { if (e.key === 'Enter' && !e.isComposing) root.querySelector('#setup-code')?.focus(); },
             })),
-          h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Код друга'), codeInput('setup-code', setupJoin))),
+          h('label', { class: 'form-row' }, h('span', { class: 'form-label' }, 'Код'), codeInput('setup-code', setupJoin))),
         note || h('p', { key: 'f-foot', class: 'sec-foot', 'data-flip': '' },
-          'Код друга — если он уже есть; нет — пропусти, добавишь потом. Прогресс виден только по взаимному согласию. Разбор недели не уходит никогда, разделы — только открытые.'),
+          'Код друга или группы — если он уже есть; нет — пропусти, добавишь потом. Прогресс виден только по взаимному согласию. Разбор недели не уходит никогда, разделы — только открытые.'),
       ];
     }
     return [
       title('Друзья'),
       art,
       codeCard(),
-      secH('h-f-add', 'Код друга'),
+      secH('h-f-add', cloud.groups ? 'Код друга или группы' : 'Код друга'),
       h('section', { key: 'f-add', class: 'group form-row code-row', 'data-flip': '' },
         codeInput('setup-code', setupRequest),
-        h('button', { class: 'pill-btn', id: 'setup-add', disabled: st.busy || !CODE_RE.test(cleanCode(st.code)), onclick: setupRequest }, st.busy ? 'Отправляю…' : 'Добавить')),
-      note || h('p', { key: 'f-foot', class: 'sec-foot', 'data-flip': '' }, 'Отправь свой код — его вводят у себя в «Друзьях». Или введи здесь код друга.'),
+        h('button', { class: 'pill-btn', id: 'setup-add', disabled: st.busy || !codeOk(st.code), onclick: setupRequest }, st.busy ? 'Отправляю…' : 'Добавить')),
+      note || h('p', { key: 'f-foot', class: 'sec-foot', 'data-flip': '' }, cloud.group ? `Ты в группе «${cloud.group.name}» — её прогресс уже ждёт тебя.`
+        : `Отправь свой код — его вводят у себя в «Друзьях». Или введи здесь код друга${cloud.groups ? ' или группы' : ''}.`),
     ];
   }
 
   const joinLabel = () => {
     const st = ui.setup;
-    return st.busy ? 'Включаю…' : CODE_RE.test(cleanCode(st.code)) ? 'Включить и добавить друга' : 'Включить друзей';
+    return st.busy ? 'Включаю…' : CODE_RE.test(cleanCode(st.code)) ? 'Включить и добавить друга' : isGroupCode(st.code) ? 'Включить и войти в группу' : 'Включить друзей';
   };
   // Кнопки шага «Друзья» — без перерисовки, пока печатают.
   function syncFriendButtons() {
@@ -3467,7 +4086,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       join.textContent = joinLabel();
     }
     const add = root.querySelector('#setup-add');
-    if (add) add.disabled = st.busy || !CODE_RE.test(cleanCode(st.code));
+    if (add) add.disabled = st.busy || !codeOk(st.code);
     const res = root.querySelector('.setup .sec-foot.err');
     if (res && !st.err) render(); // ошибка ушла, как только начали править
   }
@@ -3484,7 +4103,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       await cloud.join(name);
       M.haptic();
       const code = cleanCode(st.code);
-      if (CODE_RE.test(code)) await setupSend(code);
+      if (CODE_RE.test(code) || GROUP_CODE_RE.test(code)) await setupSend(code);
       else st.result = 'Друзья включены — отправь свой код или введи здесь код друга.';
     } catch (e) {
       st.err = failText(e);
@@ -3497,7 +4116,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   async function setupRequest() {
     const st = ui.setup;
     const code = cleanCode(st?.code);
-    if (!st || !CODE_RE.test(code) || st.busy || !cloud.joined) return;
+    if (!st || !codeOk(code) || st.busy || !cloud.joined) return;
     st.busy = true;
     st.err = '';
     st.result = '';
@@ -3510,13 +4129,25 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   // Запрос по коду: удача — поле очищается и видно, что дальше; иначе — понятная причина под полем.
   async function setupSend(code) {
     const st = ui.setup;
+    const good = said => {
+      st.result = said;
+      st.code = '';
+      const input = root.querySelector('#setup-code');
+      if (input) input.value = ''; // поле в фокусе перерисовка не трогает — чистим сами
+    };
+    const here = () => ui.setup === st;
     try {
+      if (GROUP_CODE_RE.test(code)) { // группа (v64): сначала — кто в ней, вход — после подтверждения
+        st.err = await askGroup(code, {
+          alive: here, wait: on => { st.busy = on; if (here()) render(); },
+          done: said => { good(said); if (here()) render(); },
+          fail: said => { st.err = said; if (here()) render(); },
+        });
+        return;
+      }
       const r = await cloud.request(code);
       if (r === 'sent' || r === 'friends' || r === 'pending' || r === 'already') {
-        st.result = ADD_RESULT[r];
-        st.code = '';
-        const input = root.querySelector('#setup-code');
-        if (input) input.value = ''; // поле в фокусе перерисовка не трогает — чистим сами
+        good(ADD_RESULT[r]);
         if (r === 'sent' || r === 'friends') M.haptic();
       } else st.err = ADD_RESULT[r] || FAIL.down;
     } catch (e) {
@@ -3604,6 +4235,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     }
     // Вернулся: свежий день и отсчёт; раскрытая карточка ночи сворачивается в строку героя.
     if (ui.sleepOpen && !ui.sheet && !ui.alert) ui.sleepOpen = false;
+    held.clear(); // карточки, на которые ответили «пять», своё показали (v64)
     render();
     cloud.sync();
     pollFriends();

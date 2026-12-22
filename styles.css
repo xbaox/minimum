@@ -19,6 +19,7 @@
   --text-2: #6C6C70;
   --text-2-sheet: #6C6C70;
   --text-2-hero: #636366;
+  --text-2-tint: #48484A;
   --glyph: #3C3C43;
   --chevron: #C4C4C7;
   --grabber: #C7C7CC;
@@ -97,6 +98,22 @@
   --tile-none: linear-gradient(135deg, #8E8E93, #636366);
   --shadow-knob: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.06);
   --nb-goal: rgba(94, 92, 230, 0.22);
+
+  /* картины недели группы (v64): небо, чернила слоёв и солнце — одинаковы в обеих темах */
+  --pic-1: linear-gradient(180deg, #3A2488 0%, #7A2A8C 26%, #DB3F6E 47%, #FF8449 60%, #FFC96F 72%);
+  --pic-2: linear-gradient(180deg, #27418F 0%, #6A78D4 26%, #E99BB8 50%, #FFCF9E 72%);
+  --pic-3: linear-gradient(180deg, #1A3078 0%, #1A4F86 30%, #1B8F8B 56%, #6FE0A4 80%);
+  --pic-4: linear-gradient(180deg, #5A2670 0%, #C43F5E 30%, #F58346 56%, #FFD27C 82%);
+  --ink-1: #2A0F5E;
+  --ink-2: #26307A;
+  --ink-3: #0A1F38;
+  --ink-4: #521B49;
+  --ground-1: #5A2A92;
+  --ground-3: #B4D3F4;
+  --disc-1: #FFF1C2;
+  --disc-2: #FFF3D6;
+  --disc-3: #EAF6FF;
+  --disc-4: #FFF0BE;
 
   /* смысловые цвета колец и градиенты — одинаковы в обеих темах */
   --sun-1: #FF6A3D;
@@ -295,6 +312,12 @@
   --gl-xs: 12px;
   --setup-foot: 140px;
   --nb-h: 14px;
+  --avatar-xs: 20px;
+  --five: 22px;
+  --pic-row: 42px;
+  --pic-row-l: 54px;
+  --pic-row-s: 34px;
+  --pic-mini: 148px;
   --sbar-w: 28px;
   --sbar-h: 64px;
   --font-code: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -350,6 +373,7 @@
     --text-2: #8E8E93;
     --text-2-sheet: #98989F;
     --text-2-hero: #A1A1A6;
+    --text-2-tint: #C2C2C7;
     --glyph: #EBEBF5;
     --chevron: #5A5A5F;
     --grabber: #5A5A5E;
@@ -1075,7 +1099,7 @@ button.cell.closed::after, button.cell.break::after { inset: calc(var(--u4) * -1
 .f-rings { flex: none; width: var(--mini); height: var(--mini); }
 .f-rings circle, .join-rings circle { fill: none; }
 .f-closed { color: var(--accent); font-weight: 600; }
-.list-friends .friend + .friend::before { left: calc(var(--u16) + var(--mini) + var(--u14)); }
+.list-friends :is(.friend, .friend-row) + :is(.friend, .friend-row)::before { left: calc(var(--u16) + var(--mini) + var(--u14)); }
 .f-streak {
   flex: none;
   display: inline-flex;
@@ -1109,6 +1133,11 @@ button.cell.closed::after, button.cell.break::after { inset: calc(var(--u4) * -1
 .avatar-l { width: var(--tile-l); height: var(--tile-l); font-size: var(--fs-title); line-height: var(--lh-title); }
 .avatar-l .gl { width: var(--gl-l); height: var(--gl-l); stroke-width: 1.9; }
 .avatar-add { background: var(--g-button); color: var(--on-grad); }
+.avatar-s { width: var(--tile-s); height: var(--tile-s); font-size: var(--fs-foot); line-height: var(--lh-foot); }
+.avatar-xs { width: var(--avatar-xs); height: var(--avatar-xs); font-size: var(--fs-axis); line-height: 1; }
+/* сделано — в цвете человека, ещё нет — серым (v64) */
+.avatar { transition: background-color var(--t) var(--e-out), color var(--t) var(--e-out); }
+.avatar.wait { background: var(--fill); color: var(--text-2); }
 .ask-btns { flex: none; display: flex; align-items: center; gap: var(--u2); margin-right: calc(var(--u6) * -1); }
 .ask .icon-btn { color: var(--text-2); }
 .pill-btn {
@@ -1283,6 +1312,193 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 .plan-line.done .pl-area { color: var(--text-2); }
 .plan-line.empty .tile { opacity: 0.45; }
 .carry-row .tile-round { background: var(--item); }
+
+/* ---------- «Новое у друзей» (v64): карточка под героем цветом привычки, остальные — стопкой под ней */
+
+.fresh-stack { position: relative; margin: var(--u14) var(--gutter) 0; }
+.fresh-stack[data-n="2"] { padding-bottom: var(--u8); }
+.fresh-stack[data-n="3"] { padding-bottom: var(--u16); }
+.fresh-back { position: absolute; bottom: 0; left: var(--u14); right: var(--u14); height: var(--u36); border-radius: var(--r-hero); background: var(--cell); opacity: 0.7; }
+[data-n="3"] > .b1 { bottom: var(--u8); }
+.fresh-back.b2 { left: var(--u28); right: var(--u28); opacity: 0.45; }
+.fresh {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: var(--u14);
+  padding: var(--u14) var(--u16) var(--u16);
+  border-radius: var(--r-hero);
+  background: var(--cell);
+  background: color-mix(in srgb, var(--item) 10%, var(--cell));
+  --text-2: var(--text-2-tint);
+}
+.fresh::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  right: calc(var(--glow-b) * -0.36);
+  top: calc(var(--glow-b) * -0.46);
+  width: var(--glow-b);
+  height: var(--glow-b);
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--item), transparent);
+  opacity: 0.26;
+  pointer-events: none;
+}
+.fresh-head { display: flex; align-items: center; gap: var(--u10); }
+.fresh-faces { flex: none; display: flex; }
+.fresh-faces .avatar + .avatar { margin-left: calc(var(--u6) * -1); box-shadow: 0 0 0 var(--bw) var(--cell); }
+.fresh-more { flex: none; font-size: var(--fs-foot); line-height: var(--lh-foot); color: var(--text-2); }
+.fresh-x { flex: none; margin: calc(var(--u10) * -1) calc(var(--u12) * -1) calc(var(--u10) * -1) calc(var(--u8) * -1); color: var(--text-2); }
+.fresh-main { display: flex; align-items: center; gap: var(--u14); }
+.fresh-tile { flex: none; display: grid; place-items: center; width: var(--theme-tile); height: var(--theme-tile); border-radius: var(--r-theme); background: var(--item); color: var(--on-tile); }
+.fresh-tile .gl { width: var(--u32); height: var(--u32); stroke-width: 1.9; }
+.fresh-tile .full { fill: currentColor; stroke: none; }
+.fresh-tile.sun { background: var(--g-sunset); }
+.fresh-name { font-size: var(--fs-stat); line-height: var(--lh-stat); font-weight: 700; }
+.fresh-note { font-size: var(--fs-sub); line-height: var(--lh-sub); color: var(--text-2); }
+/* сразу несколько новых привычек: плитки в ряд, под ними — названия */
+.fresh-many-body { display: grid; gap: var(--u10); }
+.fresh-tiles { display: flex; flex-wrap: wrap; gap: var(--u8); }
+.fresh-many-body .fresh-note { color: var(--text); }
+.fresh-acts { display: flex; gap: var(--u10); }
+.fresh-btn {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--u6);
+  min-height: var(--tap);
+  padding: var(--u8) var(--u12);
+  border-radius: var(--r-hero);
+  background: color-mix(in srgb, var(--item) 18%, var(--cell));
+  color: var(--text);
+  font-size: var(--fs-sub);
+  line-height: var(--lh-sub);
+  font-weight: 600;
+  text-align: center;
+  transition: transform var(--t) var(--e-spring), opacity var(--t) var(--e-out);
+}
+.fresh-btn .gl { width: var(--five); height: var(--five); }
+.fresh-btn.main { background: var(--g-button); color: var(--on-grad); }
+.fresh-btn.have { background: none; color: var(--text-2); }
+.fresh-btn.five.on .gl { fill: color-mix(in srgb, var(--item) 45%, transparent); }
+
+/* «Вместе»: у кого такая же привычка — перед отметкой */
+.tog { flex: none; display: inline-flex; align-items: center; margin: 0 calc(var(--u4) * -1); }
+.tog .avatar { box-shadow: 0 0 0 var(--bw) var(--cell); }
+.tog .avatar + .avatar { margin-left: calc(var(--u3) * -1); }
+.tog-n { margin-left: var(--u4); font-size: var(--fs-cap); font-style: normal; font-weight: 600; color: var(--text-2); }
+
+/* «Дать пять»: ладонь в строке друга и под героем его листа */
+.friend-row { min-height: var(--row-friend); padding: 0; gap: 0; }
+.fr-open { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: var(--u14); padding: var(--u10) var(--u6) var(--u10) var(--u16); text-align: left; color: var(--text); }
+.fr-open .f-streak { margin-left: calc(var(--u8) * -1); }
+.fr-open:active { background: var(--press); }
+.five-btn {
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--tap);
+  height: var(--tap);
+  margin-right: var(--u10);
+  border-radius: 50%;
+  transition: transform var(--t) var(--e-spring), color var(--t) var(--e-out);
+}
+.five-btn::before { content: ""; position: absolute; inset: var(--u3); z-index: -1; border-radius: 50%; background: var(--item); opacity: 0.15; transition: opacity var(--t) var(--e-out); }
+.five-btn .gl, .row-five .gl { width: var(--five); height: var(--five); }
+/* ладонь — цветом с каплей текста: на подложке того же цвета видна в обеих темах */
+.fresh-btn .gl, .five-btn:not(.on), .row-five .gl { color: var(--item); color: color-mix(in srgb, var(--item) 80%, var(--text)); }
+.fresh-btn.main .gl { color: var(--on-grad); }
+.five-btn.on { color: var(--on-tile); }
+.five-btn.on::before { opacity: 1; }
+.row-five { justify-content: center; gap: var(--u8); }
+.row-five.on .gl { fill: color-mix(in srgb, var(--item) 45%, transparent); }
+.row-five .name { font-weight: 600; }
+.take-plus { flex: none; display: grid; place-items: center; width: var(--check); height: var(--check); border-radius: 50%; background: var(--g-button); color: var(--on-grad); }
+.take-plus .gl { width: var(--gl-check); height: var(--gl-check); stroke-width: 2.6; }
+
+/* ---------- группа (v64): общее кольцо — дуга на человека; закрыли все — закат и белые дуги, как у закрытого дня */
+
+.g-ring { position: relative; flex: none; width: var(--ring-size); height: var(--ring-size); }
+.g-rings { display: block; width: 100%; height: 100%; }
+.g-rings circle { fill: none; stroke-linecap: round; }
+.g-tr { stroke: var(--mc); opacity: 0.2; }
+.g-arc { stroke: var(--mc); }
+.hero.closed .g-tr, .hero.closed .g-arc { opacity: 0; }
+.g-count { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.g-count b { font-size: var(--fs-title); line-height: var(--u36); font-weight: 700; }
+.g-count span { font-size: var(--fs-foot); line-height: var(--u16); color: var(--text-2); }
+.g-title { font-size: var(--fs-stat); line-height: var(--lh-stat); font-weight: 700; }
+.g-faces { display: flex; flex-wrap: wrap; gap: var(--u10); }
+.g-face { position: relative; }
+.g-ok { position: absolute; right: calc(var(--u4) * -1); bottom: calc(var(--u4) * -1); display: grid; place-items: center; width: var(--u16); height: var(--u16); border-radius: 50%; background: var(--g-check); color: var(--on-grad); box-shadow: 0 0 0 var(--bw) var(--cell); }
+.g-ok .gl { width: var(--u10); height: var(--u10); stroke-width: 3.6; }
+.hero.closed .g-face .avatar, .hero.closed .g-ok { box-shadow: 0 0 0 var(--bw) var(--on-sun); }
+.f-face { position: relative; flex: none; display: grid; }
+.f-face .avatar { position: absolute; right: calc(var(--u5) * -1); bottom: calc(var(--u3) * -1); box-shadow: 0 0 0 var(--bw) var(--cell); }
+
+/* картина недели: пейзаж один на карточку, плитки над ним; рамка плитки — цветом карточки, крышка закрытого дня тает */
+.pic-card { padding: var(--u12) var(--u16) var(--u16); display: flex; flex-direction: column; gap: var(--u14); }
+.pic-box { --pic-h: var(--pic-row); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--u6); }
+.pic-box.few { --pic-h: var(--pic-row-l); }
+.pic-box.many { --pic-h: var(--pic-row-s); }
+.pic-days { grid-column: 2; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center; }
+.pic-wd { display: grid; place-items: center; width: var(--u20); height: var(--u20); border-radius: 50%; font-size: var(--fs-cap); font-weight: 600; color: var(--text-2); }
+.pic-wd.today { color: var(--text); font-weight: 700; }
+.pic-wd.all { background: var(--g-sunset); color: var(--on-sun); }
+.pic-faces, .pic { display: grid; grid-auto-rows: var(--pic-h); align-items: center; }
+.pic { position: relative; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: stretch; }
+.pic-1 { --pic: var(--pic-1); --ink: var(--ink-1); --disc: var(--disc-1); --ground: var(--ground-1); }
+.pic-2 { --pic: var(--pic-2); --ink: var(--ink-2); --disc: var(--disc-2); }
+.pic-3 { --pic: var(--pic-3); --ink: var(--ink-3); --disc: var(--disc-3); --ground: var(--ground-3); }
+.pic-4 { --pic: var(--pic-4); --ink: var(--ink-4); --disc: var(--disc-4); }
+.pic-bg { position: absolute; top: var(--u1); left: var(--u1); width: calc(100% - var(--u2)); height: calc(100% - var(--u2)); background: var(--pic); }
+.pic-bg path { fill: var(--ink); }
+.pic-bg .pl-disc, .pic-bg .pl-glow, .pic-bg .pl-glow-2, .pic-bg .pl-snow, .pic-bg .pl-veil { fill: var(--disc); }
+.pic-bg .pl-ground { fill: var(--ground); }
+.pl-glow { opacity: 0.2; }
+.pl-glow-2 { opacity: 0.14; }
+.pl-snow { opacity: 0.75; }
+.pl-veil { opacity: 0.22; }
+.pl-far { opacity: 0.26; }
+.pl-mid { opacity: 0.5; }
+.pl-near, .pl-line { opacity: 0.9; }
+.pic-bg .pl-line, .pic-bg .pl-light { fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
+.pic-bg .pl-light { stroke: var(--disc); stroke-width: 5; opacity: 0.6; }
+.pic-c { position: relative; clip-path: inset(calc(var(--u1) * -1)); } /* рамки соседей внахлёст — без просветов на дробных пикселях */
+.pic-c::before { content: ""; position: absolute; z-index: 1; inset: var(--u2); border-radius: var(--r-tile); box-shadow: 0 0 0 var(--u12) var(--cell); }
+/* крышка — на пиксель больше окна и под рамкой: край окна мягкий, картина по нему не проступает */
+.pic-c > i { position: absolute; inset: var(--u1); border-radius: var(--r-tile); background: var(--track); transition: opacity var(--t-slow) var(--e-out), transform var(--t-slow) var(--e-out); }
+.pic-c.closed > i { opacity: 0; transform: scale(0.4); }
+.pic-c.future > i { opacity: 0.86; } /* день ещё впереди — картина чуть просвечивает */
+.pic-c.pending > i { opacity: 0.86; }
+.pic-c.pending::before { box-shadow: 0 0 0 var(--u12) var(--cell), inset 0 0 0 var(--bw) var(--ring); }
+
+/* группы ещё нет или в ней один человек */
+.g-art { display: flex; align-items: center; justify-content: center; gap: var(--u22); margin-bottom: var(--u10); }
+.g-art .g-rings { flex: none; width: var(--day-ring); height: var(--day-ring); }
+.mini-pic { --pic-h: var(--u24); width: var(--pic-mini); }
+.mini-pic .pic-c { clip-path: inset(calc(var(--u1) / -2)); }
+.mini-pic .pic-c::before { inset: var(--u1); border-radius: var(--r-legend); }
+.mini-pic .pic-c > i { inset: 0; border-radius: var(--r-legend); }
+.btn-primary.in-card { width: 100%; margin: var(--u8) 0 0; }
+.g-have { min-height: var(--u28); margin-top: var(--u8); font-size: var(--fs-body); }
+.g-code { padding: var(--u4) var(--u8); font-family: var(--font-code); font-size: var(--fs-big); line-height: var(--lh-big); font-weight: 700; letter-spacing: var(--track-code); margin-right: calc(var(--track-code) * -1); transition: opacity var(--t-fast) var(--e-out); }
+
+/* «Что помогает» (v64): две полосы — после ночи в цель и после поздней */
+.helps-sleep { align-items: flex-start; padding-top: var(--u12); padding-bottom: var(--u14); }
+.hbs { display: flex; flex-direction: column; gap: var(--u10); margin-top: var(--u8); }
+.hb { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--u4) var(--u8); font-size: var(--fs-foot); line-height: var(--lh-foot); color: var(--text-2); }
+.hb-v b { font-weight: 600; color: var(--text); }
+.hb-track { grid-column: 1 / -1; height: var(--seg-h); border-radius: var(--r-seg); background: var(--track); overflow: hidden; }
+.hb-fill { display: block; width: calc(var(--p) * 100%); height: 100%; border-radius: var(--r-seg); background: var(--g-sleep-x); transform-origin: left center; }
+.hb-fill.late { background: var(--late); }
+.rv-line.rv-fact { padding-top: 0; font-size: var(--fs-foot); line-height: var(--lh-foot); color: var(--text-2); }
 
 /* ---------- «Кто я» (v61): голос — плашка над отметкой (в слое конфетти), «я» закрытого дня — в герое,
    «Кем становлюсь» — на «Прогрессе», выбор — чипами подборки и полем «Я — …». */
@@ -1620,9 +1836,10 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 
 /* Свой отклик на касание вместо системной подсветки. Мелкие кнопки пружинят, текстовые — гаснут. */
 .chip:active, .swatch:active, .ig-btn:active, button.cell:active, button.wr-day:active .mini,
-.code-share:active, .pill-btn:active { transform: scale(var(--press-s)); }
+.code-share:active, .pill-btn:active, .five-btn:active { transform: scale(var(--press-s)); }
+button.fresh-btn:active { transform: scale(var(--press-m)); }
 .tab:active, .switch-row:active, .sleep-btn:active, .sheet-act:active:not(:disabled), .link:active, .restore:active,
-.head-action:active, .btn-text:active, .bar-update:active, .rate:active, .strip:active, .code-main:active { opacity: 0.6; }
+.head-action:active, .btn-text:active, .bar-update:active, .rate:active, .strip:active, .code-main:active, .g-code:active { opacity: 0.6; }
 
 /* ---------- полосы и таб-бар */
 
@@ -1761,5 +1978,5 @@ body.locked .sky-fall { opacity: 0; } /* под листом и подтверж
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .row.holding, .chip:active, .swatch:active, .ig-btn:active, button.cell:active, button.wr-day:active .mini,
-  .icon-btn:active:not(:disabled), .btn-primary:active:not(:disabled), .code-share:active, .pill-btn:active { transform: none; }
+  .icon-btn:active:not(:disabled), .btn-primary:active:not(:disabled), .code-share:active, .pill-btn:active, .five-btn:active, button.fresh-btn:active { transform: none; }
 }

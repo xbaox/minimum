@@ -235,7 +235,7 @@ test('первая настройка: привет → минимум → со�
   assert.equal(a.doc.querySelector('main.setup'), null);
   assert.ok(a.doc.querySelector('.tabbar'));
   const S = a.app.state;
-  assert.deepEqual([S.createdAt, S.since, S.ui.setup, S.ui.welcomeSeen, S.ui.news], ['2026-10-26', '2026-10-26', false, true, 'v62']);
+  assert.deepEqual([S.createdAt, S.since, S.ui.setup, S.ui.welcomeSeen, S.ui.news], ['2026-10-26', '2026-10-26', false, true, 'v64']);
   assert.deepEqual(S.sleep.targets, [{ from: '2026-10-26', bed: '23:15' }]); // 7 ч 15 мин до подъёма 6:30
   assert.deepEqual([...a.doc.querySelectorAll('.list-min > .row .name')].map(e => e.textContent), ['Стакан воды', 'Телефон на кухню', 'Чтение']);
   assert.doesNotMatch(a.text(), /Новый минимум|Что нового/);
@@ -371,6 +371,37 @@ test('друзья в настройке: нет связи — понятная
   a.click('Пропустить', '.setup-foot button');
   assert.equal(a.doc.querySelector('main.setup'), null);
   assert.equal(a.app.state.ui.setup, false);
+  a.done();
+});
+
+test('код группы в первой настройке (v64): кто в ней → «Войти» → с первого экрана вместе', async () => {
+  const server = fakeSupabase({ now: () => MON });
+  const g = server.gather('Семья', [server.addProfile({ name: 'Саша' }), server.addProfile({ name: 'Ира' })]);
+  const a = await start({ server });
+  for (let i = 0; i < 4; i++) a.next();
+  a.type(a.doc.querySelector('input[name="friend-name"]'), 'Бао');
+  a.type(a.doc.getElementById('setup-code'), g.code.toLowerCase());
+  const join = a.doc.getElementById('setup-join');
+  assert.equal(join.textContent, 'Включить и войти в группу');
+  join.click();
+  await wait(80);
+  assert.match(sp(a.doc.querySelector('.alert').textContent), /Войти в группу «Семья»\?В ней Саша и Ира\. Все в группе видят прогресс друг друга/);
+  assert.equal(server.members.length, 2, 'до «Войти» — не в группе');
+  a.alertBtn('Войти');
+  await wait(80);
+  assert.match(a.text(), /Вы вместе — группа «Семья»/);
+  assert.equal(a.doc.getElementById('setup-code').value, '', 'код ушёл — поле пустое');
+  const me = server.profiles.find(p => p.name === 'Бао');
+  assert.ok(server.members.some(m => m.profile === me.id));
+  assert.equal(me.snapshot, null, 'пока идёт настройка — снимок не уходит');
+  a.click('Начать', '.setup-foot button');
+  await wait(60);
+  assert.ok(me.snapshot);
+  a.click('Друзья', '.tab');
+  await wait();
+  assert.match(a.text(), /Семья/);
+  assert.equal(a.all('.g-face').length, 3);
+  a.clean('группа');
   a.done();
 });
 

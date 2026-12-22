@@ -159,6 +159,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
 
   let doc = normDoc(null), cache = null, daily = normDaily(null), dailyLoaded = false;
   let status = 'idle', lastOk = 0, skew = 0, notice = '', stuck = '';
+  let given = []; // «пять» этого запуска (v64): ответ синхронизации, начатой раньше касания, их ещё не знает
   let pubTimer = 0, lastSync = -Infinity, syncQueued = false;
   let chain = Promise.resolve();
   const serial = fn => {
@@ -214,6 +215,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
   function lose() {
     doc = { ...doc, id: '', code: '', sent: '' };
     cache = null;
+    given = [];
     daily = normDaily(null);
     notice = 'lost';
     saveDoc();
@@ -279,6 +281,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
           doc.name = cleanName(r.me.name) || doc.name;
         }
         cache = normCache({ ...r, groups: isObj(r) && 'group' in r, at: new Date(t()).toISOString() });
+        cache.gave = [...given, ...cache.gave];
         const srv = Date.parse(r?.now);
         if (!Number.isNaN(srv)) skew = srv - t();
         ok();
@@ -434,7 +437,9 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
       const joined = m => (later(m) ? m.since : '');
       const out = cache.friends.map(f => {
         const m = g?.members.find(x => x.id === f.id);
-        return { ...f, friend: true, member: !!m, joined: m ? joined(m) : '' };
+        if (!m) return { ...f, friend: true, member: false, joined: '' };
+        const seen = at(m); // в группе могли видеть друг друга и раньше, чем подружились
+        return { ...f, since: Date.parse(seen) < Date.parse(f.since) ? seen : f.since, friend: true, member: true, joined: joined(m) };
       });
       for (const m of g?.members || []) {
         if (m.id !== doc.id && !out.some(f => f.id === m.id)) out.push({ ...m, code: '', since: at(m), friend: false, member: true, joined: joined(m) });
@@ -570,6 +575,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
       }
       doc = normDoc({ hidden: doc.hidden, sleep: doc.sleep, onepct: doc.onepct, sections: doc.sections });
       cache = null;
+      given = [];
       daily = normDaily(null); // дневник на сервере остаётся: это история владельца, не профиль друзей
       saveDaily();
       notice = '';
@@ -638,10 +644,12 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
     async five(id, item = '') {
       if (!cache) return false;
       const mark = { id, item, at: new Date(t() + skew).toISOString() };
+      given = [mark, ...given];
       cache.gave = [mark, ...cache.gave];
       saveCache();
       onChange();
       const undo = () => {
+        given = given.filter(g => g !== mark);
         if (cache) cache.gave = cache.gave.filter(g => g !== mark);
         saveCache();
         onChange();
@@ -656,9 +664,9 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
       }
     },
 
-    // Карточку «Новое» закрыли — больше не показываем.
-    dismiss(key) {
-      doc.seen = [...doc.seen.filter(k => k !== key), key].slice(-SEEN_MAX);
+    // Карточки «Новое» закрыли — больше не показываем.
+    dismiss(...keys) {
+      doc.seen = [...doc.seen.filter(k => !keys.includes(k)), ...keys].slice(-SEEN_MAX);
       saveDoc();
     },
     seeFives(at) {

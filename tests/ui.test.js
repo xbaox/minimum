@@ -207,6 +207,11 @@ test('кольца, очередь появления и показ из-под 
   root.append(grid);
   const sa = M.stagger(grid);
   assert.deepEqual(sa.map(a => a.opts.delay), [30, 10]);
+  // плитки картины недели открываются: видны, пока не дошла волна, потом тают (v64)
+  const pic = M.h('div', { 'data-stagger': 'open', 'data-stagger-sel': 'i', 'data-step': '55' }, M.h('span', {}, M.h('i', {})), M.h('span', {}, M.h('i', {})));
+  root.append(pic);
+  const pa = M.stagger(pic);
+  assert.deepEqual(pa.map(a => [a.opts.delay, a.opts.fill, a.frames.map(f => f.opacity).join('→')]), [[0, 'backwards', '1→0'], [55, 'backwards', '1→0']]);
   // без IntersectionObserver — играют сразу
   M.reveal(grid, sa);
   assert.ok(sa.every(a => a.state === 'running'));

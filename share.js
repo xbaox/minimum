@@ -356,6 +356,7 @@ export function changes({ F, today, hidden = new Set(), sleep = true, onepct = t
 // ---------- вместе (v64): новое у друзей, одинаковые привычки, неделя группы. Всё — из тех же снимков: отдельного
 // журнала событий на сервере нет. person — { id, name, view: readShare(…) | null, since: ISO «с этого мига видим друг
 // друга», joined: ISO входа в группу (если позже моего) | '' }.
+const BUNDLE = 3; // столько новых привычек у одного человека — уже одна карточка на все
 
 const live = v => [...v.F.items.map(item => ({ item, weekly: false })), ...v.F.weekly.map(item => ({ item, weekly: true }))]
   .filter(x => !x.item.archivedAt && !v.hidden.has(x.item.id));
@@ -365,18 +366,17 @@ const doneToday = (v, x) => (x.weekly ? (v.F.weekMarks[x.item.id] || []).include
 //   add — новая привычка (item, weekly; five — её ключ для «дать пять»); streak — круглая серия с недели (n);
 //   join — человек вошёл в группу. Свежие сверху. Скрытый пункт — не новость; привычка, которая была под тем же
 //   именем раньше (стала счётчиком, вернулась), — тоже.
-export function newsOf(people) {
+export function newsOf(people, now = new Date()) {
   const out = [];
   people.forEach((person, order) => {
-    const v = person.view, pid = String(person.id).slice(-12);
-    if (person.joined) {
-      const date = logicalDateIn(v?.tz || deviceZone(), new Date(person.joined));
-      out.push({ kind: 'join', key: `${pid}:j${date}`, person, date, five: '', order });
-    }
-    if (!v) return;
-    const { F, today } = v;
-    const since = person.since ? logicalDateIn(v.tz, new Date(person.since)) : '';
+    const v = person.view, tz = v?.tz || deviceZone(), pid = String(person.id).slice(-12);
+    const today = v?.today || logicalDateIn(tz, now);
     let from = D.addDays(today, -(NEWS_DAYS - 1));
+    const came = person.joined ? logicalDateIn(tz, new Date(person.joined)) : '';
+    if (came >= from) out.push({ kind: 'join', key: `${pid}:j${came}`, person, date: came, five: '', order });
+    if (!v) return;
+    const { F } = v;
+    const since = person.since ? logicalDateIn(tz, new Date(person.since)) : '';
     if (since > from) from = since;
     for (const { item, weekly } of live(v)) {
       if (item.addedAt <= F.createdAt || item.addedAt < from || item.addedAt > today) continue;
@@ -387,11 +387,21 @@ export function newsOf(people) {
     }
     const date = D.status(F, today, today) === 'closed' ? today : D.addDays(today, -1);
     if (date < from || D.status(F, date, today) !== 'closed') return;
-    const n = D.history(F, today).streak;
+    const n = v.sum?.streak ?? D.history(F, today).streak; // сводка дня уже посчитана — историю за три года не гоняем
     if (n >= NEWS_STREAK && D.isMilestone(n)) out.push({ kind: 'streak', key: `${pid}:s${n}.${date}`, person, date, n, five: '', order });
   });
   const KIND = { add: 0, join: 1, streak: 2 };
   return out.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : KIND[a.kind] - KIND[b.kind] || a.order - b.order));
+}
+
+// Человек перебрал свой минимум — не восемь карточек подряд, а одна: три и больше его новых привычек складываются в
+// many: list — сами новости (свежие сверху), keys — их ключи, чтобы закрыть разом.
+export function bundled(news) {
+  return news.flatMap(e => {
+    const list = e.kind === 'add' ? news.filter(x => x.kind === 'add' && x.person === e.person) : [];
+    if (list.length < BUNDLE) return [e];
+    return list[0] === e ? [{ ...e, kind: 'many', key: `${e.key}+${list.length}`, list, keys: list.map(x => x.key) }] : [];
+  });
 }
 
 // «Вместе»: у кого есть привычка с таким же названием и отмечена ли она сегодня (по его дню).

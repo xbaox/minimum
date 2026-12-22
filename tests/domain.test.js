@@ -1059,3 +1059,86 @@ test('тема (v61): по сезону — по месяцу логическо
   assert.equal(D.seed('2026-10-01').ui.theme, 'season', 'новый телефон — по сезону');
   assert.deepEqual([1, 9, 10, 25, 49, 50, 66, 100, 101, 250, 365, 400, 500, 600, 750, 1000, 1100].filter(D.isVoteMilestone), [10, 25, 50, 100, 250, 400, 500, 750, 1000]);
 });
+
+// ---------- «Вместе», «Что помогает» и возвращение (v64)
+
+test('одинаковая привычка — по названию: регистр, «ё», пробелы и знаки не важны; эмодзи — как есть', () => {
+  const same = ['Чтение', '  чтение ', 'ЧТЕНИЕ!', '«Чтение»', 'Чтение…'];
+  assert.equal(new Set(same.map(D.habitKey)).size, 1);
+  assert.equal(D.habitKey('Подъём  без «отложить»'), D.habitKey('подъем без отложить'));
+  assert.notEqual(D.habitKey('Чтение'), D.habitKey('Чтение вслух'));
+  assert.equal(D.habitKey('10 минут — книга'), D.habitKey('10 минут, книга'), 'цифры считаются');
+  assert.equal(D.habitKey('💧'), '💧', 'одни знаки — не «пустое имя у всех»');
+  assert.notEqual(D.habitKey('💧'), D.habitKey('🔥'));
+});
+
+// Восемь недель до «сегодня» и день перед ними (первый день минимума не в счёт): miss(n) — что не отмечено за n дней
+// до сегодня, bed(n) — отбой той ночью.
+function weeks8({ today = '2026-12-01', back = 57, miss = () => [], bed = () => '00:30' } = {}) {
+  const s = mk(D.addDays(today, -back));
+  for (let n = back; n > 0; n--) {
+    const d = D.addDays(today, -n), plan = D.activeIds(s), out = miss(n, plan);
+    s.days[d] = { plan, done: plan.filter(id => !out.includes(id)) };
+    if (bed(n)) s.sleep.nights[d] = { bed: bed(n), wake: '07:30' };
+  }
+  D.setStep(s, '01:00', s.createdAt);
+  return s;
+}
+
+test('«Что помогает»: сон — дни после ночи в цель и после поздней, и только когда разница не случайна', () => {
+  const today = '2026-12-01';
+  const late = n => n % 4 === 0; // 14 поздних ночей, 42 в цель
+  const s = weeks8({ bed: n => (late(n) ? '02:15' : '00:30'), miss: (n, plan) => (late(n) && n % 8 === 0 ? [plan[1]] : []) });
+  const x = D.helps(s, today);
+  assert.equal(x.n, 56);
+  assert.deepEqual(x.sleep, { hit: [42, 42], late: [7, 14] });
+  // та же доля закрытых дней после любой ночи — молчим
+  assert.equal(D.helps(weeks8({ bed: n => (late(n) ? '02:15' : '00:30'), miss: (n, plan) => (n % 7 === 0 ? [plan[1]] : []) }), today).sleep, null);
+  // поздних ночей всего четыре — мало
+  assert.equal(D.helps(weeks8({ bed: n => (n > 52 ? '02:15' : '00:30'), miss: (n, plan) => (n > 52 ? [plan[1]] : []) }), today).sleep, null);
+  // ночи не отмечены — сравнивать нечего
+  assert.equal(D.helps(weeks8({ bed: () => '', miss: (n, plan) => (n % 5 === 0 ? [plan[1]] : []) }), today).sleep, null);
+  // сон в цель не «помогает», если после него закрывают реже
+  assert.equal(D.helps(weeks8({ bed: n => (late(n) ? '02:15' : '00:30'), miss: (n, plan) => (late(n) ? [] : [plan[1]]) }), today).sleep, null);
+});
+
+test('«Что помогает»: слабое звено — пункт, которого чаще всего нет в пропусках, и только если выделяется', () => {
+  const today = '2026-12-01';
+  const weak = (miss, o) => D.helps(weeks8({ miss, ...o }), today).weak;
+  // десять пропусков: пункт 7 — в восьми (в пяти — только он), пункт 1 — в пяти
+  const w = weak((n, plan) => (n % 5 ? [] : n <= 25 ? [plan[7]] : n <= 40 ? [plan[7], plan[1]] : [plan[1]]), { back: 51 });
+  assert.deepEqual([w.item.name, w.out, w.of, w.solo], ['Телефон на кухню', 8, 10, 5]);
+  // в пропуск не сделано ничего — не выделяется никто
+  assert.equal(weak((n, plan) => (n % 6 ? [] : plan)), null);
+  // пропусков два — рано
+  assert.equal(weak((n, plan) => (n === 3 || n === 20 ? [plan[2]] : [])), null);
+  // убранный пункт звеном не назовём
+  const s = weeks8({ miss: (n, plan) => (n % 5 ? [] : [plan[7]]) });
+  D.archiveItem(s, s.items[7].id, today);
+  assert.equal(D.helps(s, today).weak, null);
+});
+
+test('«Что помогает»: меньше двух недель — молчим; сегодня и дни до приложения не в счёт', () => {
+  const today = '2026-12-01';
+  assert.equal(D.helps(weeks8({ back: 13 }), today), null);
+  assert.equal(D.helps(weeks8({ back: 14 }), today).n, 14);
+  const s = weeks8({ back: 14 });
+  s.days[today] = { plan: D.activeIds(s), done: [] };
+  assert.equal(D.helps(s, today).n, 14, 'сегодня ещё идёт');
+  assert.equal(D.helps(weeks8({ back: 100 }), today).n, 56, 'не дальше восьми недель');
+  assert.equal(D.helps(D.seed(today), today), null, 'новый телефон');
+});
+
+test('возвращение: сколько пропусков подряд кончилось вчера', () => {
+  const today = '2026-10-21', s = mk('2026-10-01');
+  for (const d of D.range('2026-10-01', '2026-10-20')) closeDay(s, d);
+  assert.equal(D.missRun(s, today), 0, 'вчера закрыт');
+  missDay(s, '2026-10-20');
+  assert.equal(D.missRun(s, today), 1);
+  missDay(s, '2026-10-19');
+  delete s.days['2026-10-18'];
+  assert.equal(D.missRun(s, today), 3, 'день без записи — тоже пропуск');
+  assert.equal(D.missRun(mk(today), today), 0, 'первый день');
+  const fresh = mk('2026-10-19'); // первый день — не в счёт, второй — пропуск
+  assert.equal(D.missRun(fresh, today), 1);
+});

@@ -3,7 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as D from '../domain.js';
 import { baoSeed } from './fixtures.js';
-import { shareOf, readShare, summaryOf, changes, logicalDateIn, clean, weekScore, scoreLeft, ranked, HIDDEN_NAME, NIGHTS_KEEP, SEC_DAYS } from '../share.js';
+import {
+  shareOf, readShare, summaryOf, changes, logicalDateIn, clean, weekScore, scoreLeft, ranked, itemKey, newsOf, bundled, togetherOf, groupWeek, HIDDEN_NAME, NIGHTS_KEEP, SEC_DAYS,
+} from '../share.js';
 
 const ids = () => { let n = 0; return () => 'uuid-' + ++n + '-xxxxxxxxxxxxxxxx'; };
 const mk = createdAt => baoSeed(createdAt, ids());
@@ -375,4 +377,125 @@ test('«Что сделано» друзьям (v60): у открытого ра
   assert.deepEqual(feed.filter(e => e.kind === 'note').map(e => e.date), [TODAY, '2026-10-20', '2026-10-19']);
   // раздел без пунктов — тоже сверх минимума: 19-го уже была тренировка, сегодня — запись
   assert.deepEqual(weekScore(v, '2026-10-19').extra, 3);
+});
+
+// ---------- вместе (v64): новое у друзей, одинаковые привычки, неделя группы
+
+const NOW = at(TODAY, 18);
+// Человек, каким его видит друг: снимок по проводу и обратно.
+const seen = (s, o = {}) => readShare(JSON.parse(JSON.stringify(shareOf(s, o.day || TODAY, { tz: o.tz || 'America/Toronto', hidden: o.hidden || [] }))), o.now || NOW);
+const friend = (s, o = {}) => ({ id: o.id || 'p-1', name: o.name || 'Саша', view: s && seen(s, o), since: o.since || '', joined: o.joined || '' });
+const add = (s, name, date, over = {}, weekly = false) => {
+  const it = D.addItem(s, { icon: 'drop', name, note: '', color: 'blue', beforeBed: null, perWeek: 3, who: '', ...over }, weekly, date);
+  if (!weekly && s.days[date]) s.days[date].plan = D.activeIds(s);
+  return it;
+};
+
+test('ключ новой привычки: постоянный, не выдаёт uuid; в снимке — только у видимых, добавленных за неделю', () => {
+  const s = life();
+  const it = add(s, 'Холодный душ', TODAY), old = add(s, 'Давняя', '2026-10-14'), week = add(s, 'Бег', '2026-10-16', {}, true), priv = add(s, 'Тайна', TODAY);
+  assert.match(itemKey(it.id), /^[a-z0-9]{1,8}$/);
+  assert.notEqual(itemKey(it.id), itemKey(old.id));
+  const snap = shareOf(s, TODAY, { tz: 'America/Toronto', hidden: [priv.id] });
+  const keys = Object.values(snap.meta.fresh);
+  assert.deepEqual(keys.sort(), [itemKey(it.id), itemKey(week.id)].sort(), 'неделя прошла — ключа нет; скрытому — тоже');
+  assert.ok(!JSON.stringify(snap).includes(it.id), 'uuid не уходит');
+  assert.equal(shareOf(life(), TODAY, { tz: 'America/Toronto' }).meta.fresh, undefined, 'нет новых — снимок прежний');
+  // чужие ключи — недоверенные: только известные номера и короткая латиница
+  const raw = JSON.parse(JSON.stringify(snap));
+  raw.meta.fresh = { ...raw.meta.fresh, 99: 'abc', 0: '<b>', 1: 'x'.repeat(20) };
+  assert.deepEqual(Object.values(readShare(raw, NOW).fresh).sort(), keys.sort());
+  assert.deepEqual(readShare({ ...raw, meta: { ...raw.meta, fresh: ['a'] } }, NOW).fresh, {});
+});
+
+test('новое у друзей: новая привычка — три дня, свежие сверху; скрытая, стартовый набор и переезд под тем же именем — не новость', () => {
+  const s = life();
+  const it = add(s, 'Холодный душ', TODAY, { note: 'после зарядки' }), run = add(s, 'Бег', '2026-10-20', {}, true);
+  const priv = add(s, 'Тайна', TODAY);
+  add(s, 'Старое', '2026-10-18');
+  D.updateItem(s, s.items[1].id, { ...s.items[1], name: 'Растяжка' });
+  add(s, 'растяжка!', TODAY, {}, true); // пункт стал счётчиком — не новость
+  const news = newsOf([friend(s, { hidden: [priv.id] })]);
+  assert.deepEqual(news.map(e => [e.kind, e.item?.name, e.weekly, e.date]), [['add', 'Холодный душ', false, TODAY], ['add', 'Бег', true, '2026-10-20']]);
+  assert.deepEqual(news.map(e => e.five), [itemKey(it.id), itemKey(run.id)]);
+  assert.equal(news[0].person.name, 'Саша');
+  // ключ карточки — один и тот же, пока привычка та же: переставили пункты — карточка не вернётся
+  s.items.unshift(s.items.pop());
+  assert.deepEqual(newsOf([friend(s, { hidden: [priv.id] })]).map(e => e.key).sort(), news.map(e => e.key).sort());
+  assert.equal(newsOf([friend(mk(TODAY))]).length, 0, 'первый день друга: весь его минимум — не новости');
+  assert.deepEqual(newsOf([friend(null)]), [], 'снимка ещё нет');
+});
+
+test('новое у друзей: раньше, чем стали видеть друг друга, — не новость; вошёл в группу — новость и без снимка', () => {
+  const s = life();
+  add(s, 'Вчерашняя', '2026-10-20');
+  add(s, 'Сегодняшняя', TODAY);
+  assert.deepEqual(newsOf([friend(s, { since: at(TODAY, 9).toISOString() })]).map(e => e.item.name), ['Сегодняшняя']);
+  const joined = at(TODAY, 10).toISOString();
+  const [j, ...rest] = newsOf([{ ...friend(null, { id: 'p-2', name: 'Ира' }), since: joined, joined }], NOW);
+  assert.deepEqual([j.kind, j.date, j.person.name, rest.length], ['join', TODAY, 'Ира', 0]);
+  // и живёт те же три дня — со снимком и без
+  for (const S of [null, life()]) {
+    const on = d => newsOf([friend(S, { since: at(d, 10).toISOString(), joined: at(d, 10).toISOString() })], NOW).filter(e => e.kind === 'join').length;
+    assert.deepEqual(['2026-10-18', '2026-10-19'].map(on), [0, 1]);
+  }
+});
+
+test('новое у друзей: перебрал минимум — одна карточка на все новые привычки; одна-две — каждая своя', () => {
+  const s = life(), other = life();
+  add(s, 'Первая', '2026-10-20');
+  add(s, 'Вторая', '2026-10-20');
+  const two = newsOf([friend(s)]);
+  assert.deepEqual(bundled(two), two);
+  const last = add(s, 'Третья', TODAY);
+  add(other, 'Чужая', TODAY);
+  const news = newsOf([friend(s), friend(other, { id: 'p-2', name: 'Ира' })]), [many, one, ...rest] = bundled(news);
+  assert.deepEqual([many.kind, many.person.name, one.kind, one.item.name, rest.length], ['many', 'Саша', 'add', 'Чужая', 0]);
+  assert.deepEqual(many.list.map(e => e.item.name), ['Третья', 'Первая', 'Вторая'], 'свежие сверху');
+  assert.deepEqual(many.keys, news.filter(e => e.person === many.person).map(e => e.key), 'закрывается разом');
+  assert.deepEqual([many.five, many.date], [itemKey(last.id), TODAY]);
+});
+
+test('новое у друзей: круглая серия — с недели, в свой день и назавтра; ключ — на серию', () => {
+  const s = mk('2026-10-14');
+  for (const d of D.range('2026-10-14', TODAY)) closeDay(s, d);
+  D.toggleDone(s, TODAY, s.items[0].id, TODAY); // сегодня ещё не закрыт — серия 7 со вчера
+  const [e] = newsOf([friend(s)]);
+  assert.deepEqual([e.kind, e.n, e.date, e.five], ['streak', 7, '2026-10-20', '']);
+  D.toggleDone(s, TODAY, s.items[0].id, TODAY);
+  assert.deepEqual(newsOf([friend(s)]), [], '8 — не круглая');
+  const three = mk('2026-10-19');
+  for (const d of D.range('2026-10-19', TODAY)) closeDay(three, d);
+  assert.deepEqual(newsOf([friend(three)]), [], 'серия 3 — у каждого, не новость');
+});
+
+test('«Вместе»: у кого та же привычка и отмечена ли сегодня — по его дню; скрытая не выдаётся', () => {
+  const a = life(), b = mk('2026-10-01');
+  const book = a.items[2]; // «Развитие» — третья, у a сегодня отмечена
+  D.updateItem(b, b.items[4].id, { ...b.items[4], name: ' развитие ' });
+  b.days[TODAY] = { plan: D.activeIds(b), done: [] };
+  const map = togetherOf([friend(a, { id: 'a' }), friend(b, { id: 'b' }), friend(null, { id: 'c' })]);
+  assert.deepEqual(map.get(D.habitKey(book.name)).map(x => [x.person.id, x.done]), [['a', true], ['b', false]]);
+  assert.deepEqual(map.get(D.habitKey('Тренировка')).map(x => [x.person.id, x.done]), [['a', false], ['b', false]], 'счётчики — тоже');
+  const lak = a.items.find(i => i.name === 'Лак на ногти');
+  const hid = togetherOf([friend(a, { hidden: [lak.id] })]);
+  assert.equal(hid.has(D.habitKey('Лак на ногти')), false);
+  assert.equal(hid.has(D.habitKey(HIDDEN_NAME)), false);
+});
+
+test('неделя группы: плитка — закрытый день; пропуск — просто закрытая плитка; «все вместе» — только когда у всех', () => {
+  const a = life(), b = mk('2026-10-20'); // b — со вторника
+  closeDay(b, '2026-10-20');
+  closeDay(b, TODAY);
+  const w = groupWeek([seen(a), seen(b), null], '2026-10-19');
+  assert.deepEqual(w.rows[0], ['closed', 'closed', 'pending', 'future', 'future', 'future', 'future']);
+  assert.deepEqual(w.rows[1], ['none', 'closed', 'closed', 'future', 'future', 'future', 'future']);
+  assert.deepEqual(w.rows[2], Array(7).fill('none'), 'снимка ещё нет');
+  assert.deepEqual([w.closed, w.can], [4, 7 + 6]);
+  assert.deepEqual(w.all, Array(7).fill(false), 'третий молчит — «все» не скажем');
+  assert.deepEqual(groupWeek([seen(a), seen(b)], '2026-10-19').all, [false, true, false, false, false, false, false]);
+  const past = groupWeek([seen(a), seen(a)], '2026-10-05');
+  assert.equal(past.rows[0][3], 'none', '8 октября — пропуск: без красного, как «ещё не было»');
+  assert.deepEqual([past.closed, past.can], [12, 14]);
+  assert.deepEqual(groupWeek([seen(a)], '2026-10-05').all, Array(7).fill(false), 'один — ещё не «все»');
 });
