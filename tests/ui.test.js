@@ -518,3 +518,26 @@ test('небо (v61): минута без касаний — стихает, к�
   assert.equal(doc.querySelectorAll('.sky').length, 1, 'призрак прежнего неба убран');
   close();
 });
+
+test('фонарики (v66): качаются; через минуту без касаний висят прямо и не тратят батарею, касание — качаются снова', async () => {
+  const { win, doc, M, calls, close } = env({ animate: true, opts: { skyIdle: 40 } });
+  const wait = ms => new Promise(ok => setTimeout(ok, ms));
+  const of = (list, cls) => list.filter(x => x.el.classList?.contains(cls));
+  M.sky('lunar');
+  const hung = doc.querySelectorAll('.sky-lights .sky-lantern').length;
+  assert.ok(hung >= 8);
+  assert.equal(of(calls, 'sky-lantern').length, hung);
+  assert.ok(of(calls, 'sky-lamp').length >= 8);
+  assert.ok(calls.filter(x => x.el.matches('.sky-lantern, .sky-lamp')).every(x => x.frames.every(f => Object.keys(f).every(k => ['transform', 'opacity'].includes(k)))), 'только transform и opacity');
+  await wait(90);
+  assert.ok(of(calls, 'sky-lantern').every(x => x.state === 'cancelled'), 'докачались');
+  assert.equal(doc.querySelectorAll('.sky-lights .sky-lantern').length, hung, 'висят на месте');
+  assert.equal(doc.querySelectorAll('.sky-fall .sky-p').length, 0, 'небесные растаяли');
+  const quiet = calls.length;
+  doc.dispatchEvent(new win.Event('pointerdown'));
+  const again = calls.slice(quiet);
+  assert.equal(of(again, 'sky-lantern').length, hung);
+  assert.ok(of(again, 'sky-lantern').every(x => /^rotate/.test(x.frames[6].transform)), 'качаются, а не мигают');
+  assert.ok(of(again, 'sky-lamp').length >= 8);
+  close();
+});

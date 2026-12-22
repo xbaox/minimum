@@ -141,7 +141,7 @@ test('первый старт со старыми ключами: стёрто, 
   assert.doesNotMatch(a.text(), /На неделе/);
   assert.equal(a.doc.querySelectorAll('.tile svg path').length >= 5, true); // значки, а не эмодзи
   assert.doesNotMatch(a.text(), /Новый минимум|Что нового/); // настройка уже всё объяснила
-  assert.equal(a.app.state.ui.news, 'v65');
+  assert.equal(a.app.state.ui.news, 'v66');
   const b = await reboot(a);
   assert.doesNotMatch(b.text(), /Новый минимум|Что нового/);
   assert.equal(b.doc.querySelector('main.setup'), null);
@@ -152,12 +152,12 @@ test('первый старт со старыми ключами: стёрто, 
 test('«Что нового» — один раз для тех, кто уже пользовался, с сервером друзей и без', async () => {
   const off = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v57', lastExport: '' } }) });
   assert.match(off.text(), /Что нового/);
-  assert.equal(off.doc.querySelectorAll('.news li').length, 7);
+  assert.equal(off.doc.querySelectorAll('.news li').length, 8);
   assert.doesNotMatch(off.text(), /Группа друзей|Новая привычка друга/, 'друзей нет — и новостей о них нет');
   off.done();
   const a = await start(WED, { cloud: fakeSupabase(), storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v57', lastExport: '' } }) });
   assert.match(a.text(), /Что нового/);
-  assert.equal(a.doc.querySelectorAll('.news li').length, 10);
+  assert.equal(a.doc.querySelectorAll('.news li').length, 11);
   assert.match(a.text(), /«Кто я»: у привычки — своё «я»/);
   assert.match(a.text(), /«План на завтра» — прямо здесь/);
   assert.match(a.text(), /Не каждый день\?/);
@@ -170,17 +170,21 @@ test('«Что нового» — один раз для тех, кто уже �
   b.done();
   // видевший новости v62 — только новое, без приглашения выбрать «я»
   const c = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v62', lastExport: '' } }) });
-  assert.deepEqual([...c.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 14)), ['«Что помогает»', 'День после про']);
+  assert.deepEqual([...c.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 14)), ['«Что помогает»', 'День после про', 'Ещё тема — «Фо']);
   assert.equal(c.all('.news-acts button').map(x => x.textContent).join('|'), 'Понятно');
   c.done();
-  // видевший v64 — одна строка про картины недели, а без сервера друзей и её нет
+  // видевший v64 — картины недели и фонарики, а без сервера друзей — только фонарики
   const seen = () => stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v64', lastExport: '' } });
   const d = await start(WED, { cloud: fakeSupabase(), storage: seen() });
-  assert.deepEqual([...d.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 13)), ['Картин недели']);
+  assert.deepEqual([...d.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 13)), ['Картин недели', 'Ещё тема — «Ф']);
   d.done();
   const e = await start(WED, { storage: seen() });
-  assert.doesNotMatch(e.text(), /Что нового/);
+  assert.deepEqual([...e.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 13)), ['Ещё тема — «Ф']);
   e.done();
+  // видевший последнюю версию — без карточки
+  const f = await start(WED, { cloud: fakeSupabase(), storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v66', lastExport: '' } }) });
+  assert.doesNotMatch(f.text(), /Что нового/);
+  f.done();
 });
 
 test('в разметке нет текста «null», «undefined», «NaN» — на вкладках, в листах и подтверждениях', async () => {
@@ -922,7 +926,7 @@ test('Прогресс рисуется: серия, цепь 6 недель, н
 test('пустой минимум — не тупик: «Из подсказок» и «Свой пункт» на «Сегодня», пустые «Прогресс» и лист дня', async () => {
   const S = seed('2026-09-30');
   Object.assign(S, { items: [] });
-  Object.assign(S.ui, { setup: false, welcomeSeen: true, news: 'v62' });
+  Object.assign(S.ui, { setup: false, welcomeSeen: true, news: 'v66' });
   const a = await start(WED, { storage: { 'minimum.v2': JSON.stringify(S) } });
   const clean = where => assert.doesNotMatch(a.doc.getElementById('app').textContent, /null|undefined|NaN/, where);
   assert.equal(a.rows().length, 0);
@@ -1382,7 +1386,7 @@ test('«Кто я»: «Кем становлюсь» на «Прогрессе»
   const b = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v60', lastExport: '' } }) });
   b.click('Выбрать «я»', '.news-acts button');
   assert.equal(sp(b.sheet().querySelector('.sheet-title').textContent), 'Кто я');
-  assert.equal(b.app.state.ui.news, 'v65', 'новость прочитана');
+  assert.equal(b.app.state.ui.news, 'v66', 'новость прочитана');
   b.click('Готово', '.sheet-act');
   await wait(10);
   b.click('Прогресс', '.tab');
@@ -1399,7 +1403,7 @@ test('тема (v61): по сезону по умолчанию, выбор — 
   assert.equal(a.doc.querySelectorAll('.sky-fall .sky-p').length, 0, 'без движения частиц нет');
   a.click('Настройки', '.tab');
   const opts = () => [...a.doc.querySelectorAll('.theme-opt')];
-  assert.deepEqual(opts().map(o => sp(o.querySelector('.theme-name').textContent)), ['По сезону', 'Зима', 'Весна', 'Лето', 'Осень', 'Новый год', 'Дождь', 'Без темы']);
+  assert.deepEqual(opts().map(o => sp(o.querySelector('.theme-name').textContent)), ['По сезону', 'Зима', 'Весна', 'Лето', 'Осень', 'Новый год', 'Фонарики', 'Дождь', 'Без темы']);
   assert.match(sp(a.find('Новый год', '.theme-opt').textContent), /гирлянда/);
   assert.match(sp(a.find('Дождь', '.theme-opt').textContent), /капли/);
   assert.equal(opts()[0].getAttribute('aria-pressed'), 'true');
@@ -1416,6 +1420,15 @@ test('тема (v61): по сезону по умолчанию, выбор — 
   assert.ok(lights.querySelector('.sky-wire path').getAttribute('d').includes('Q'), 'провод дугами');
   assert.ok(lights.compareDocumentPosition(a.doc.getElementById('app')) & 4, 'за экраном: до #app');
   assert.equal(a.doc.querySelectorAll('.sky-fall .sky-p').length, 0);
+  // Фонарики (v66) без движения: висят на том же проводе прямо, лампочек и небесных фонариков нет
+  assert.match(sp(a.find('Фонарики', '.theme-opt').textContent), /китайский Новый год/);
+  a.find('Фонарики', '.theme-opt').click();
+  assert.equal(sky().dataset.kind, 'lunar');
+  const lanterns = a.doc.querySelector('body > .sky-lights');
+  assert.ok(lanterns.querySelectorAll('.sky-lantern').length >= 8, 'фонарики');
+  assert.ok(lanterns.querySelector('.sky-wire path') && lanterns.compareDocumentPosition(a.doc.getElementById('app')) & 4, 'на проводе, за экраном');
+  assert.equal(a.doc.querySelectorAll('.sky-lights').length, 1, 'гирлянды больше нет');
+  assert.equal(a.doc.querySelectorAll('.sky-bulb, .sky-fall .sky-p').length, 0);
   a.find('Без темы', '.theme-opt').click();
   assert.equal(sky().dataset.kind, 'none');
   assert.equal(a.doc.querySelector('.sky-lights'), null, 'гирлянда убрана');
@@ -1427,6 +1440,12 @@ test('тема (v61): по сезону по умолчанию, выбор — 
   ny.click('Настройки', '.tab');
   assert.match(sp(ny.doc.querySelector('.theme-opt').textContent), /сейчас Новый год/);
   ny.done();
+  // а в недели китайского Нового года — фонарики
+  const cny = await start(new Date(2027, 1, 6, 12, 0));
+  assert.equal(cny.doc.querySelector('.sky').dataset.kind, 'lunar');
+  cny.click('Настройки', '.tab');
+  assert.match(sp(cny.doc.querySelector('.theme-opt').textContent), /сейчас фонарики/);
+  cny.done();
   // с движением: частицы по кругу, только transform и opacity; смена темы — небо заново
   const b = await start(WED, { motion: true });
   const parts = b.motionLog.filter(x => x.el.classList?.contains('sky-p'));
@@ -1467,6 +1486,19 @@ test('тема (v61): по сезону по умолчанию, выбор — 
   assert.deepEqual(breaths[0].frames.map(f => f.opacity), [1, 0.45, 1]);
   assert.ok(b.motionLog.slice(from).some(x => x.el.classList?.contains('sky-snow')), 'и снег');
   assert.ok(b.motionLog.slice(from).some(x => x.el.matches('.sky-lights') && x.frames[0].opacity === 0), 'гирлянда проявляется');
+  // Фонарики (v66): качаются вокруг крючка той же волной, начиная и кончая прямо; небесные медленно поднимаются
+  from = b.motionLog.length;
+  b.find('Фонарики', '.theme-opt').click();
+  const swings = b.motionLog.slice(from).filter(x => x.el.classList?.contains('sky-lantern'));
+  assert.ok(swings.length >= 8 && swings.every((x, i) => x.opts.iterations === Infinity && x.opts.delay === i * 300), 'волна по порядку');
+  const tilt = swings[0].frames.map(f => +f.transform.match(/^rotate\((-?[\d.]+)deg\)$/)[1]);
+  assert.ok(Math.abs(tilt[0]) < 0.01 && Math.abs(tilt.at(-1)) < 0.01, 'начинает и кончает прямо');
+  assert.ok(Math.max(...tilt) === 5 && Math.min(...tilt) === -5, 'в обе стороны поровну');
+  const lamps = b.motionLog.slice(from).filter(x => x.el.classList?.contains('sky-lamp'));
+  const height = f => +f.transform.match(/translate\([^,]+,\s*(-?[\d.]+)px/)[1];
+  assert.ok(lamps.length >= 8 && lamps.every(x => height(x.frames[0]) > height(x.frames.at(-1)) && x.opts.duration >= 15000), 'вверх и не спеша');
+  await wait(5);
+  assert.equal(b.doc.querySelectorAll('.sky-lights').length, 1, 'гирлянда растаяла');
   b.done();
 });
 

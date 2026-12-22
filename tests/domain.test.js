@@ -1047,13 +1047,21 @@ test('тема (v61): по сезону — по месяцу логическо
   // Новый год — сезон с 20 декабря по 10 января
   assert.deepEqual(['2026-12-19', '2026-12-20', '2026-12-31', '2027-01-01', '2027-01-10', '2027-01-11'].map(D.seasonOf),
     ['winter', 'newyear', 'newyear', 'newyear', 'newyear', 'winter']);
+  // Китайский Новый год (v66) — четыре недели с понедельника перед его неделей, вместе с картинами группы
+  assert.deepEqual(['2027-01-24', '2027-01-25', '2027-02-06', '2027-02-21', '2027-02-22', '2028-01-16', '2028-01-17', '2028-02-13', '2028-02-14'].map(D.seasonOf),
+    ['winter', 'lunar', 'lunar', 'lunar', 'winter', 'winter', 'lunar', 'lunar', 'winter']);
+  assert.deepEqual(['2027-01-24', '2027-01-25', '2027-02-06', '2027-02-08', '2027-02-21', '2027-02-22', '2027-07-05'].map(D.lunarWeek), [-1, 0, 1, 2, 3, -1, -1]);
+  for (let y = 2027; y <= 2045; y++) for (const d of [`${y}-01-01`, `${y}-01-10`]) assert.equal(D.seasonOf(d), 'newyear', `${d}: гирлянду фонарики не сменяют раньше срока`);
+  assert.equal(D.skyOf('season', '2027-02-06'), 'lunar');
+  assert.equal(D.skyOf('lunar', '2026-12-22'), 'lunar', 'выбрать можно в любой день');
+  assert.equal(D.skyOf('winter', '2027-02-06'), 'winter', 'своя тема праздником не перебивается');
   assert.equal(D.skyOf('season', '2026-12-05'), 'winter');
   assert.equal(D.skyOf('season', '2026-12-25'), 'newyear');
   assert.equal(D.skyOf('summer', '2026-12-05'), 'summer');
   assert.equal(D.skyOf('rain', '2026-12-25'), 'rain', 'дождь — только своим выбором');
   assert.equal(D.skyOf('newyear', '2027-07-05'), 'newyear');
   assert.equal(D.skyOf('none', '2026-12-05'), '');
-  assert.deepEqual(D.THEME_IDS, ['season', 'winter', 'spring', 'summer', 'autumn', 'newyear', 'rain', 'none']);
+  assert.deepEqual(D.THEME_IDS, ['season', 'winter', 'spring', 'summer', 'autumn', 'newyear', 'lunar', 'rain', 'none']);
   assert.equal(D.normalize({ ...D.seed('2026-10-01'), ui: { theme: 'rain' } }, '2026-10-01').ui.theme, 'rain');
   assert.equal(D.skyOf('неон', '2026-07-05'), 'summer', 'неизвестная — как по сезону');
   assert.equal(D.seed('2026-10-01').ui.theme, 'season', 'новый телефон — по сезону');

@@ -67,6 +67,7 @@
   --sky-summer: linear-gradient(180deg, var(--bg) 0, #FFEFD0 var(--sky-top), rgba(255, 239, 208, 0) var(--sky-h));
   --sky-autumn: linear-gradient(180deg, var(--bg) 0, #FCE2CC var(--sky-top), rgba(252, 226, 204, 0) var(--sky-h));
   --sky-newyear: linear-gradient(180deg, var(--bg) 0, #F8E4D0 var(--sky-top), rgba(248, 228, 208, 0) var(--sky-h));
+  --sky-lunar: linear-gradient(180deg, var(--bg) 0, #FBDCD0 var(--sky-top), rgba(251, 220, 208, 0) var(--sky-h));
   --sky-rain: linear-gradient(180deg, var(--bg) 0, #DCE4EE var(--sky-top), rgba(220, 228, 238, 0) var(--sky-h));
   /* частицы смешиваются с экраном: в светлой — умножением (тёмный текст всегда поверх), в тёмной — осветлением */
   --sky-blend: multiply;
@@ -79,6 +80,17 @@
   --bulb-4: #3D97FF;
   --bulb-5: #F25BB2;
   --bulb-hi: rgba(255, 255, 255, 0.85);
+  /* фонарики китайского Нового года (v66): на проводе — шёлк, рёбра, золото, свет изнутри; небесные — тёплая бумага */
+  --lan-red: #E3262E;
+  --lan-deep: #B0121C;
+  --lan-lit: #FF7A45;
+  --lan-rib: rgba(118, 8, 16, 0.42);
+  --lan-gold: #DDA01E;
+  --lan-glow: rgba(227, 60, 46, 0.3);
+  --lamp-1: #F58A3C;
+  --lamp-2: #EE6A3A;
+  --lamp-fire: #FFD25E;
+  --lamp-glow: rgba(245, 138, 60, 0.42);
   --snow: #C9DBF2;
   --snow-2: #B3CAEA;
   --petal-1: #F4A3C0;
@@ -95,6 +107,7 @@
   --tile-summer: linear-gradient(135deg, #D97B0A, #B5540A);
   --tile-autumn: linear-gradient(135deg, #DC6A2B, #A33E15);
   --tile-newyear: linear-gradient(135deg, #2A9259, #146B42);
+  --tile-lunar: linear-gradient(135deg, #E2363A, #9E1024);
   --tile-rain: linear-gradient(135deg, #6A89B2, #3D5880);
   --tile-none: linear-gradient(135deg, #8E8E93, #636366);
   --shadow-knob: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.06);
@@ -337,6 +350,8 @@
   --gl-theme: 36px;
   --r-theme: 16px;
   --bulb: 7px;
+  --lan: 18px;
+  --lan-small: 15px;
   --who-cell: 10px;
   --vote-w: 330px;
   --r-vote: 22px;
@@ -466,6 +481,7 @@
     --sky-summer: linear-gradient(180deg, var(--bg) 0, #2A1D08 var(--sky-top), rgba(42, 29, 8, 0) var(--sky-h));
     --sky-autumn: linear-gradient(180deg, var(--bg) 0, #2B1607 var(--sky-top), rgba(43, 22, 7, 0) var(--sky-h));
     --sky-newyear: linear-gradient(180deg, var(--bg) 0, #1B1033 var(--sky-top), rgba(27, 16, 51, 0) var(--sky-h));
+    --sky-lunar: linear-gradient(180deg, var(--bg) 0, #310C12 var(--sky-top), rgba(49, 12, 18, 0) var(--sky-h));
     --sky-rain: linear-gradient(180deg, var(--bg) 0, #111A25 var(--sky-top), rgba(17, 26, 37, 0) var(--sky-h));
     --sky-blend: screen;
     --rain: #A9C0E0;
@@ -476,6 +492,15 @@
     --bulb-3: #46D47C;
     --bulb-4: #58AAFF;
     --bulb-5: #FF72C0;
+    --lan-red: #EE3436;
+    --lan-deep: #A5101C;
+    --lan-lit: #FFA65C;
+    --lan-gold: #F0BC4A;
+    --lan-glow: rgba(255, 92, 64, 0.5);
+    --lamp-1: #FF9D4C;
+    --lamp-2: #FF7E48;
+    --lamp-fire: #FFE08A;
+    --lamp-glow: rgba(255, 150, 72, 0.5);
     --snow: #E8F0FF;
     --snow-2: #C9D9F5;
     --petal-1: #E784A6;
@@ -1596,7 +1621,7 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 .news-acts { display: flex; justify-content: flex-end; gap: var(--u16); }
 
 /* Выбор темы (v61): плитка с небом сезона и значком, выбранная — в кольце акцента. */
-.theme-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--u16) var(--u4); padding: var(--u18) var(--u8) var(--u16); }
+.theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--u16) var(--u4); padding: var(--u18) var(--u8) var(--u16); }
 .theme-opt { display: flex; flex-direction: column; align-items: center; gap: var(--u4); min-height: var(--tap); text-align: center; }
 .theme-tile {
   position: relative;
@@ -1627,6 +1652,7 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 .theme-opt[data-kind="summer"] .theme-tile { background: var(--tile-summer); }
 .theme-opt[data-kind="autumn"] .theme-tile { background: var(--tile-autumn); }
 .theme-opt[data-kind="newyear"] .theme-tile { background: var(--tile-newyear); }
+.theme-opt[data-kind="lunar"] .theme-tile { background: var(--tile-lunar); }
 .theme-opt[data-kind="rain"] .theme-tile { background: var(--tile-rain); }
 .theme-opt:active .theme-tile { transform: scale(var(--press-s)); }
 .theme-name { font-size: var(--fs-foot); line-height: var(--lh-foot); font-weight: 600; }
@@ -1938,6 +1964,7 @@ button.fresh-btn:active { transform: scale(var(--press-m)); }
 .sky[data-kind="summer"] { background: var(--sky-summer); }
 .sky[data-kind="autumn"] { background: var(--sky-autumn); }
 .sky[data-kind="newyear"] { background: var(--sky-newyear); }
+.sky[data-kind="lunar"] { background: var(--sky-lunar); }
 .sky[data-kind="rain"] { background: var(--sky-rain); }
 /* Частицы поверх экрана, но текст остаётся поверх частиц: смешивание умножением (светлая) и осветлением (тёмная). */
 .sky-fall { position: fixed; inset: 0; z-index: 30; overflow: hidden; pointer-events: none; mix-blend-mode: var(--sky-blend); transition: opacity var(--t) var(--e-out); }
@@ -1947,6 +1974,14 @@ body.locked .sky-fall { opacity: 0; } /* под листом и подтверж
 .sky-petal { border-radius: 70% 0 70% 0; }
 .sky-leaf { border-radius: 0 100% 0 100%; }
 .sky-fly { box-shadow: 0 0 var(--u8) var(--u2) var(--fly-glow); }
+.sky-lamp { background: var(--lamp-glow); box-shadow: 0 0 var(--u10) var(--u2) var(--lamp-glow); }
+.sky-lamp::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, var(--fc) 30%, var(--lamp-fire));
+  clip-path: polygon(50% 0%, 76% 3%, 94% 14%, 100% 32%, 85% 100%, 15% 100%, 0% 32%, 6% 14%, 24% 3%);
+}
 .sky-rain { width: var(--bw-s); border-radius: var(--u1); background: linear-gradient(180deg, transparent, var(--fc)); }
 /* Гирлянда Нового года (v61) — за экраном, вдоль верхнего края: провод дугами, лампочки с бликом и свечением. */
 .sky-lights { position: fixed; top: 0; left: 0; right: 0; z-index: 0; height: var(--u36); pointer-events: none; }
@@ -1972,6 +2007,36 @@ body.locked .sky-fall { opacity: 0; } /* под листом и подтверж
   margin-left: calc(var(--u4) / -2);
   border-radius: var(--u1);
   background: var(--wire);
+}
+/* Красные фонарики китайского Нового года (v66) — на том же проводе: шёлк с рёбрами, свет изнутри, золотые ободки,
+   кисть; качаются вокруг крючка. */
+.sky-lantern {
+  position: absolute;
+  width: var(--lan);
+  height: calc(var(--lan) * 0.76);
+  margin: var(--u3) 0 0 calc(var(--lan) / -2);
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 20% 50%, transparent 76%, var(--lan-rib) 90%, transparent 108%),
+    radial-gradient(ellipse 37% 50%, transparent 86%, var(--lan-rib) 95%, transparent 104%),
+    radial-gradient(ellipse at 50% 55%, var(--lan-lit), var(--lan-red) 62%, var(--lan-deep));
+  box-shadow: 0 0 var(--u10) var(--u1) var(--lan-glow);
+  transform-origin: 50% calc(var(--u3) * -1);
+}
+.sky-lantern.small { --lan: var(--lan-small); }
+.sky-lantern::before, .sky-lantern::after { content: ""; position: absolute; left: 50%; width: calc(var(--lan) * 0.44); margin-left: calc(var(--lan) * -0.22); }
+.sky-lantern::before {
+  top: calc(var(--u3) * -1);
+  height: calc(var(--u3) + var(--u1));
+  background: linear-gradient(var(--lan-gold), var(--lan-gold)) 50% 100% / 100% var(--u2) no-repeat, linear-gradient(var(--wire), var(--wire)) 50% 0 / var(--u1) 100% no-repeat;
+}
+.sky-lantern::after {
+  top: calc(100% - var(--u1));
+  height: calc(var(--lan) * 0.38);
+  background:
+    linear-gradient(var(--lan-gold), var(--lan-gold)) 50% 0 / 100% var(--u2) no-repeat,
+    linear-gradient(var(--lan-gold), var(--lan-gold)) 50% 0 / var(--u1) 100% no-repeat,
+    linear-gradient(90deg, var(--lan-red) var(--u1), transparent var(--u1) calc(100% - var(--u1)), var(--lan-red) calc(100% - var(--u1))) 50% 100% / var(--u5) calc(100% - var(--u3)) no-repeat;
 }
 .spark {
   position: absolute;
@@ -2006,6 +2071,13 @@ body.locked .sky-fall { opacity: 0; } /* под листом и подтверж
   clip-path: polygon(50% 0%, 60% 32.7%, 93.3% 25%, 70% 50%, 93.3% 75%, 60% 67.3%, 50% 100%, 40% 67.3%, 6.7% 75%, 30% 50%, 6.7% 25%, 40% 32.7%);
 }
 .spark-petal { border-radius: 70% 0 70% 0; }
+.spark-lantern {
+  width: var(--spark-star);
+  height: calc(var(--spark-star) * 1.2);
+  margin: calc(var(--spark-star) * -0.6) 0 0 calc(var(--spark-star) / -2);
+  border-radius: 0;
+  clip-path: polygon(34% 0%, 66% 0%, 66% 8%, 86% 17%, 100% 38%, 86% 59%, 66% 68%, 66% 76%, 57% 76%, 57% 100%, 43% 100%, 43% 76%, 34% 76%, 34% 68%, 14% 59%, 0% 38%, 14% 17%, 34% 8%);
+}
 .spark-leaf { border-radius: 0 100% 0 100%; }
 .spark-drop { width: var(--spark); height: calc(var(--spark) * 1.35); border-radius: 50% 50% 50% 50% / 62% 62% 38% 38%; }
 .haptic { display: none; }

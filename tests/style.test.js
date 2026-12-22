@@ -133,7 +133,7 @@ test('поле в фокусе — без розовой рамки (видно 
 
 test('тема (v61): белый значок на каждой плитке темы ≥ 3:1 по всему градиенту; частицы смешиваются так, что текст поверх', () => {
   const tiles = Object.keys(light).filter(k => k.startsWith('tile-') && light[k].startsWith('linear-gradient'));
-  assert.deepEqual(tiles.sort(), ['tile-autumn', 'tile-newyear', 'tile-none', 'tile-rain', 'tile-spring', 'tile-summer', 'tile-winter']);
+  assert.deepEqual(tiles.sort(), ['tile-autumn', 'tile-lunar', 'tile-newyear', 'tile-none', 'tile-rain', 'tile-spring', 'tile-summer', 'tile-winter']);
   for (const [name, t] of themes) for (const k of tiles) {
     const stops = t[k].match(/#[0-9a-f]{6}/gi);
     assert.ok(stops.length >= 2, k);
@@ -143,7 +143,7 @@ test('тема (v61): белый значок на каждой плитке т�
   assert.equal(dark['sky-blend'], 'screen', 'тёмная: светлый текст поверх частиц');
   assert.match(noComments, /\.sky-fall\s*\{[^}]*mix-blend-mode:\s*var\(--sky-blend\)/);
   // небо начинается цветом фона — без шва под строкой состояния
-  for (const [name, t] of themes) for (const k of ['winter', 'spring', 'summer', 'autumn', 'newyear', 'rain'])
+  for (const [name, t] of themes) for (const k of ['winter', 'spring', 'summer', 'autumn', 'newyear', 'lunar', 'rain'])
     assert.match(t['sky-' + k], /^linear-gradient\(180deg, var\(--bg\) 0,/, `${name} sky-${k}`);
 });
 

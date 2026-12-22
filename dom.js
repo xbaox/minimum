@@ -320,13 +320,14 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
   }
   // stars — цвет звёзд: тогда каждая четвёртая частица — звезда (праздник закрытого дня, v61);
   // theme — тема неба: каждая пятая частица — её фигура (снежинка, лепесток, лист, капля; летом — золотая звезда,
-  // на Новый год — звёзды цветами гирлянды).
+  // на Новый год — звёзды цветами гирлянды, на китайский — фонарики).
   const SHAPES = {
     winter: ['spark-snow', ['var(--snow)', 'var(--snow-2)']],
     spring: ['spark-petal', ['var(--petal-1)', 'var(--petal-2)', 'var(--petal-3)']],
     summer: ['spark-star', ['var(--fly)', 'var(--sun-1)']],
     autumn: ['spark-leaf', ['var(--leaf-1)', 'var(--leaf-2)', 'var(--leaf-3)', 'var(--leaf-4)']],
     newyear: ['spark-star', ['var(--bulb-1)', 'var(--bulb-2)', 'var(--bulb-3)', 'var(--bulb-4)', 'var(--bulb-5)']],
+    lunar: ['spark-lantern', ['var(--lan-red)', 'var(--lan-gold)']],
     rain: ['spark-drop', ['var(--rain)', 'var(--rain-2)']],
   };
   function burst(origin, colors, { n = 22, spread = 1, delay = 0, stars = '', theme = '' } = {}) {
@@ -454,26 +455,30 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
   }
 
   // ---------- небо темы (v61). Три слоя вне #app — перерисовка их не трогает:
-  // .sky — цвет неба за экраном; .sky-lights — гирлянда Нового года, тоже за экраном (текст всегда поверх);
-  // .sky-fall — снег, лепестки, светлячки, листья и дождь тонким слоем поверх (касаний не ловит, под листом и
-  // подтверждением гаснет — CSS по body.locked; смешивается с экраном так, что текст остаётся поверх: в светлой —
-  // умножением, в тёмной — осветлением, CSS). У частицы своя глубина: ближние крупнее, ярче и быстрее (параллакс).
+  // .sky — цвет неба за экраном; .sky-lights — гирлянда Нового года или красные фонарики китайского (v66), тоже за
+  // экраном (текст всегда поверх); .sky-fall — снег, лепестки, светлячки, листья, небесные фонарики и дождь тонким слоем
+  // поверх (касаний не ловит, под листом и подтверждением гаснет — CSS по body.locked; смешивается с экраном так, что
+  // текст остаётся поверх: в светлой — умножением, в тёмной — осветлением, CSS). У частицы своя глубина: ближние
+  // крупнее, ярче и быстрее (параллакс).
   // Падение ровное, качание — синусом, лепестки и листья переворачиваются, светлячок тлеет, дождь — косыми штрихами.
   // Только transform и opacity. Небо проявляется мягко, смена темы — перетекание. Минута без касаний — небо стихает:
-  // частицы тают, лампочки дотлевают свой вдох и горят ровно (батарея не тратится); касание — небо оживает.
-  // Без движения — цвет и ровная гирлянда. Ушли в фон — пауза; поменялись размер окна или «Уменьшение движения» — заново.
+  // частицы тают, лампочки дотлевают свой вдох и горят ровно, фонарики докачиваются и висят прямо (батарея не
+  // тратится); касание — небо оживает. Без движения — цвет и ровная гирлянда. Ушли в фон — пауза; поменялись размер
+  // окна или «Уменьшение движения» — заново.
   const SKY = {
     // dur — [дальние, ближние]: ближние падают быстрее
     winter: { n: 28, cls: 'sky-snow', size: [3.5, 9], dur: [17000, 9000], sway: 24, peak: [0.4, 1], colors: ['var(--snow)', 'var(--snow-2)'] },
-    spring: { n: 12, cls: 'sky-petal', size: [6, 10.5], dur: [19000, 12000], sway: 40, spin: 200, flip: 1.6, peak: [0.45, 0.9], colors: ['var(--petal-1)', 'var(--petal-2)', 'var(--petal-3)'] },
+    spring: { n: 12, cls: 'sky-petal', size: [6, 10.5], ratio: 0.78, dur: [19000, 12000], sway: 40, spin: 200, flip: 1.6, peak: [0.45, 0.9], colors: ['var(--petal-1)', 'var(--petal-2)', 'var(--petal-3)'] },
     summer: { n: 12, cls: 'sky-fly', size: [3, 6], dur: [24000, 15000], sway: 34, glow: 4, up: true, peak: [0.45, 0.85], colors: ['var(--fly)'] },
     autumn: { n: 10, cls: 'sky-leaf', size: [8, 13], dur: [18000, 11000], sway: 52, spin: 300, flip: 1.8, peak: [0.55, 0.9], colors: ['var(--leaf-1)', 'var(--leaf-2)', 'var(--leaf-3)', 'var(--leaf-4)'] },
-    newyear: { n: 16, cls: 'sky-snow', size: [3, 7.5], dur: [18000, 10000], sway: 20, peak: [0.35, 0.9], colors: ['var(--snow)', 'var(--snow-2)'], lights: true },
+    newyear: { n: 16, cls: 'sky-snow', size: [3, 7.5], dur: [18000, 10000], sway: 20, peak: [0.35, 0.9], colors: ['var(--snow)', 'var(--snow-2)'], lights: 'bulbs' },
+    lunar: { n: 9, cls: 'sky-lamp', size: [8, 15], ratio: 1.25, dur: [32000, 20000], sway: 28, up: true, peak: [0.45, 0.95], colors: ['var(--lamp-1)', 'var(--lamp-2)'], lights: 'lanterns' },
     rain: { n: 26, cls: 'sky-rain', size: [10, 22], dur: [3000, 1700], slant: 0.2, peak: [0.25, 0.6], colors: ['var(--rain)', 'var(--rain-2)'] },
   };
   const SKY_STEPS = 24; // кадров на круг: между ними — прямая, поэтому падение ровное, а качание — почти синус
   const BULBS = ['var(--bulb-1)', 'var(--bulb-2)', 'var(--bulb-3)', 'var(--bulb-4)', 'var(--bulb-5)'];
   const BREATH = 3600, WAVE = 300; // вдох лампочки и шаг волны по гирлянде, мс
+  const SWING = 5600, TILT = 5; // качание фонарика: туда и обратно, мс и градусы
   const TAU = Math.PI * 2;
   const lerp = ([a, b], z) => a + (b - a) * z;
   const clock = () => (win.performance?.now ? win.performance.now() : Date.now());
@@ -523,10 +528,10 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
       else drop();
     }
     if (cfg?.lights && W) {
-      lightsEl = garland(W);
+      lightsEl = garland(W, cfg.lights);
       skyEl.after(lightsEl);
       if (mo) {
-        bulbAnims = bulbs.map(breathe);
+        bulbAnims = bulbs.map(live);
         fadeIn(lightsEl, swap ? 250 : 0);
       }
     }
@@ -562,7 +567,7 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
       if (slant) p.style.height = `${sz.toFixed(1)}px`; // штрих дождя: длина — по глубине, толщина — CSS
       else {
         p.style.width = `${sz.toFixed(1)}px`;
-        p.style.height = `${(cfg.cls === 'sky-petal' ? sz * 0.78 : sz).toFixed(1)}px`;
+        p.style.height = `${(sz * (cfg.ratio || 1)).toFixed(1)}px`;
       }
       // косой дождь сносит влево — начинается и правее экрана
       p.style.left = `${Math.round(rnd() * (W + slant * H))}px`;
@@ -590,10 +595,11 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
     }
   }
 
-  // Гирлянда Нового года: провод провисает дугами вдоль верхнего края, на нём — лампочки пяти цветов.
-  function garland(W) {
-    const el = skyLayer('sky-lights');
-    const arcs = Math.max(2, Math.round(W / 110)), span = (W + 24) / arcs, top = -2, sag = 9, per = 4;
+  // Гирлянда: провод провисает дугами вдоль верхнего края, на нём — лампочки пяти цветов (Новый год) или красные
+  // фонарики (китайский Новый год, v66): реже, через равные промежутки, в низкой точке дуги — поменьше.
+  function garland(W, kind) {
+    const el = skyLayer('sky-lights'), lan = kind === 'lanterns';
+    const arcs = Math.max(2, Math.round(W / 110)), span = (W + 24) / arcs, top = -2, sag = lan ? 6 : 9, per = lan ? 3 : 4;
     let d = `M-12 ${top}`;
     for (let a = 0; a < arcs; a++) {
       const x0 = -12 + a * span;
@@ -610,12 +616,12 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
     el.append(wire);
     for (let a = 0; a < arcs; a++) {
       for (let k = 1; k <= per; k++) {
-        const t = k / (per + 1), x = -12 + (a + t) * span, y = top + 4 * sag * t * (1 - t); // точка на дуге провода
+        const t = lan ? (k - 0.5) / per : k / (per + 1), x = -12 + (a + t) * span, y = top + 4 * sag * t * (1 - t); // точка на дуге провода
         const b = doc.createElement('i');
-        b.className = 'sky-bulb';
+        b.className = lan ? (k === 2 ? 'sky-lantern small' : 'sky-lantern') : 'sky-bulb';
         b.style.left = `${x.toFixed(1)}px`;
         b.style.top = `${y.toFixed(1)}px`;
-        b.style.setProperty('--fc', BULBS[bulbs.length % BULBS.length]);
+        if (!lan) b.style.setProperty('--fc', BULBS[bulbs.length % BULBS.length]);
         el.append(b);
         bulbs.push(b);
       }
@@ -628,8 +634,13 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
     { opacity: 0.45, transform: 'scale(0.86)' },
     { opacity: 1, transform: 'scale(1)' },
   ], { duration: BREATH, delay: i * WAVE, iterations: Infinity, easing: 'ease-in-out' });
+  // Фонарик качается вокруг крючка синусом, начиная и кончая прямо; та же волна бежит по проводу.
+  const swing = (b, i) => anim(b, Array.from({ length: SKY_STEPS + 1 }, (_, k) => ({ transform: `rotate(${(TILT * Math.sin((TAU * k) / SKY_STEPS)).toFixed(2)}deg)` })),
+    { duration: SWING, delay: i * WAVE, iterations: Infinity, easing: 'linear' });
+  const live = (b, i) => (SKY[skyKind]?.lights === 'lanterns' ? swing : breathe)(b, i);
 
-  // Минута без касаний — небо стихает. Частицы тают; лампочка дотлевает свой вдох и горит ровно (ещё не начала — сразу).
+  // Минута без касаний — небо стихает. Частицы тают; лампочка дотлевает свой вдох и горит ровно (ещё не начала — сразу),
+  // фонарик докачивается и висит прямо.
   function nap() {
     if (asleep || (!fallAnims.length && !bulbAnims.length)) return;
     asleep = true;
@@ -654,7 +665,7 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
     }
   }
   // Касание — небо оживает: таяние ещё идёт — частицы возвращаются тем же путём, растаяли — проявляются заново;
-  // гирлянда снова дышит.
+  // гирлянда снова дышит, фонарики — качаются.
   function wake() {
     if (!asleep) return;
     asleep = false;
@@ -683,7 +694,7 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
         } catch {}
       }
       a?.cancel();
-      return breathe(b, i);
+      return live(b, i);
     }).filter(Boolean);
     arm();
   }

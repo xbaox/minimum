@@ -25,11 +25,13 @@ export const VOTE_MILESTONES = [10, 25, 50, 100, 150, 200, 250, 300, 400, 500];
 export const isVoteMilestone = n => VOTE_MILESTONES.includes(n) || (n > 500 && n % 250 === 0);
 
 // Тема (v61): небо за экраном — по сезону (по умолчанию) или своя. Сезоны — северные, по месяцу логического дня;
-// с 20 декабря по 10 января сезон — Новый год (гирлянда и снег). Дождь — только своим выбором.
-export const THEME_IDS = ['season', 'winter', 'spring', 'summer', 'autumn', 'newyear', 'rain', 'none'];
+// с 20 декабря по 10 января сезон — Новый год (гирлянда и снег), в четыре недели китайского Нового года — красные
+// фонарики (v66). Дождь — только своим выбором.
+export const THEME_IDS = ['season', 'winter', 'spring', 'summer', 'autumn', 'newyear', 'lunar', 'rain', 'none'];
 export const seasonOf = date => {
   const m = +String(date).slice(5, 7), d = +String(date).slice(8, 10);
   if ((m === 12 && d >= 20) || (m === 1 && d <= 10)) return 'newyear';
+  if (lunarWeek(date) >= 0) return 'lunar';
   return m === 12 || m <= 2 ? 'winter' : m <= 5 ? 'spring' : m <= 8 ? 'summer' : 'autumn';
 };
 export const skyOf = (theme, date) => (theme === 'none' ? '' : THEME_IDS.includes(theme) && theme !== 'season' ? theme : seasonOf(date));
@@ -55,6 +57,15 @@ export const range = (a, b) => {
 };
 const minD = (a, b) => (a < b ? a : b);
 const maxD = (a, b) => (a > b ? a : b);
+
+// Китайский Новый год — четыре недели: приготовления, сам праздник, гулянья и Праздник фонарей на пятнадцатый день.
+// Дата плавает по луне, поэтому списком; кончится список — эти недели будут обычными. По ним — и красные фонарики на
+// экране (seasonOf), и картины недели группы (pictures.js).
+const LUNAR = ['2026-02-17', '2027-02-06', '2028-01-26', '2029-02-13', '2030-02-03', '2031-01-23', '2032-02-11', '2033-01-31', '2034-02-19', '2035-02-08',
+  '2036-01-28', '2037-02-15', '2038-02-04', '2039-01-24', '2040-02-12', '2041-02-01', '2042-01-22', '2043-02-10', '2044-01-30', '2045-02-17'];
+const lunar = new Map(LUNAR.flatMap(day => [0, 1, 2, 3].map(n => [addDays(weekStart(day), 7 * (n - 1)), n])));
+// Какая это неделя праздника: 0…3; не праздник — −1.
+export const lunarWeek = date => lunar.get(weekStart(date)) ?? -1;
 
 export function logicalDate(now = new Date()) {
   const cal = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;

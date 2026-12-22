@@ -1,7 +1,7 @@
 // Картины недели группы (v65): 56 пейзажей 700×420 — на каждую неделю года своя, на праздники — особые.
 // Картина — [название, небо, слои]; слой — [краска, контур, прозрачность = 1, толщина линии = 0 (заливка)], снизу вверх.
 // Краски и небо — токены --p-* и --pic-* в styles.css. Главное — в середине (x 100–600, y 90–330): по краям картина обрезается.
-import { addDays, weekStart } from './domain.js';
+import { addDays, lunarWeek } from './domain.js';
 
 // ---------- кисти: каждая возвращает контур строкой ----------
 
@@ -1130,11 +1130,7 @@ export const PICTURES = {
 
 // Праздничная картина — на неделе, в которую попал день (мм-дд).
 const FEASTS = { tree: '12-25', newyear: '01-01', tulips: '03-08', rocket: '04-12', toronto: '07-01', pumpkins: '10-31' };
-// Китайский Новый год — четыре недели: приготовления, сам праздник, гулянья и Праздник фонарей на пятнадцатый день.
-// Дата плавает по луне, поэтому списком; кончится список — эти недели будут обычными.
-const LUNAR = ['2026-02-17', '2027-02-06', '2028-01-26', '2029-02-13', '2030-02-03', '2031-01-23', '2032-02-11', '2033-01-31', '2034-02-19', '2035-02-08',
-  '2036-01-28', '2037-02-15', '2038-02-04', '2039-01-24', '2040-02-12', '2041-02-01', '2042-01-22', '2043-02-10', '2044-01-30', '2045-02-17'];
-const lunar = new Map(LUNAR.flatMap(day => ['luck', 'lanterns', 'dragon', 'skylanterns'].map((id, i) => [addDays(weekStart(day), 7 * (i - 1)), id])));
+const CNY = ['luck', 'lanterns', 'dragon', 'skylanterns']; // четыре недели китайского Нового года (lunarWeek)
 // Остальные недели — по кругу своего времени года: зима, весна, лето, осень. Круг не короче сезона, поэтому за год картина не повторится.
 const ROUND = [
   ['cabin', 'snowman', 'bullfinches', 'aurora', 'deer', 'ski', 'penguins', 'igloo'],
@@ -1147,7 +1143,7 @@ const OCCASION = { tulips: 'к 8\u00a0Марта', rocket: 'ко Дню косм
 
 const feastOf = monday => {
   const days = Array.from({ length: 7 }, (_, i) => addDays(monday, i).slice(5));
-  return lunar.get(monday) || Object.keys(FEASTS).find(id => days.includes(FEASTS[id]));
+  return CNY[lunarWeek(monday)] || Object.keys(FEASTS).find(id => days.includes(FEASTS[id]));
 };
 // Время года — по четвергу недели: декабрь–февраль — 0, дальше весна, лето, осень.
 const roundOf = monday => Math.floor((+addDays(monday, 3).slice(5, 7) % 12) / 3);
@@ -1163,6 +1159,6 @@ export function pictureOf(monday) {
 }
 // Подпись: «Танец дракона» — к китайскому Новому году
 export const captionOf = id => {
-  const why = OCCASION[id] || ([...lunar.values()].includes(id) ? 'к китайскому Новому году' : '');
+  const why = OCCASION[id] || (CNY.includes(id) ? 'к китайскому Новому году' : '');
   return `«${PICTURES[id][0]}»${why ? ` — ${why}` : ''}`;
 };
