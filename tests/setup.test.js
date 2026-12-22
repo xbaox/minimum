@@ -14,7 +14,8 @@ import { shareOf } from '../share.js';
 const HTML = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const MON = new Date(2026, 9, 26, 9, 10); // понедельник 26 октября, утро
 const sp = s => s.replace(/\u00a0/g, " "); // неразрывные пробелы → обычные для сравнения
-const wait = (ms = 30) => new Promise(r => setTimeout(r, ms));
+// Короткими шагами, а не одним таймером: на занятой машине (CI) между шагами успевает вся цепочка «вошёл → отправил → получил».
+const wait = async (ms = 30) => { for (let i = 0; i < ms; i += 5) await new Promise(r => setTimeout(r, 5)); };
 
 const open = new Set();
 afterEach(() => {

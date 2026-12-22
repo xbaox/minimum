@@ -15,7 +15,8 @@ const HTML = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 const WED = new Date(2026, 9, 21, 18, 0); // среда 21 октября, вечер
 const TODAY = '2026-10-21';
 const sp = s => s.replace(/\u00a0/g, ' ');
-const wait = (ms = 30) => new Promise(r => setTimeout(r, ms));
+// Короткими шагами, а не одним таймером: на занятой машине (CI) между шагами успевает вся цепочка «вошёл → отправил → получил».
+const wait = async (ms = 30) => { for (let i = 0; i < ms; i += 5) await new Promise(r => setTimeout(r, 5)); };
 
 const open = new Set();
 afterEach(() => {
