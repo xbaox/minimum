@@ -6,9 +6,11 @@
 --     (256 бит, в базе — только sha256) и работает от владельца (security definer, пустой search_path).
 --   * Почта, пароли и сессии не нужны: личность — это секрет, который живёт на телефоне.
 --   * Друг видит снимок только после взаимного согласия: запрос по коду → принять.
+--   * Группа (v64): один код — и все её участники видят снимки друг друга. Войти по коду — это и есть согласие:
+--     приложение заранее показывает, кто в группе. Человек — в одной группе, в группе — до 8 человек.
 --   * Снимок — то, что приложение само решило показать друзьям (без разбора недели, со скрытыми пунктами).
 --   * Рост базы ограничен: не больше 500 профилей, снимок до 128 КБ (≈ 64 МБ при пределе бесплатного проекта
---     500 МБ); профиль без друзей, не заходивший 14 дней, освобождает место при следующей регистрации.
+--     500 МБ); профиль без друзей и без группы, не заходивший 14 дней, освобождает место при следующей регистрации.
 
 create schema if not exists minimum;
 revoke all on schema minimum from public;
@@ -52,10 +54,45 @@ create table if not exists minimum.attempts (
 create index if not exists attempts_profile_at on minimum.attempts (profile_id, at);
 create index if not exists attempts_at on minimum.attempts (at);
 
+-- Группа друзей (v64). owner_id — кто создал: переименовать и убрать человека может только он.
+create table if not exists minimum.groups (
+  id         uuid primary key default gen_random_uuid(),
+  code       text not null unique,
+  name       text not null,
+  owner_id   uuid references minimum.profiles (id) on delete set null,
+  created_at timestamptz not null default now(),
+  constraint groups_code_format check (code ~ '^[2-9A-HJ-NP-Z]{6}$'),
+  constraint groups_name_length check (char_length(name) between 1 and 24)
+);
+
+-- Участник: первичный ключ — человек, поэтому группа у него одна.
+create table if not exists minimum.members (
+  profile_id uuid primary key references minimum.profiles (id) on delete cascade,
+  group_id   uuid not null references minimum.groups (id) on delete cascade,
+  joined_at  timestamptz not null default now()
+);
+create index if not exists members_group on minimum.members (group_id, joined_at);
+
+-- «Дать пять» (v64): кому и за что. item — короткий ключ привычки из снимка или пусто (просто за день):
+-- ни названий, ни текста здесь нет.
+create table if not exists minimum.fives (
+  from_id uuid not null references minimum.profiles (id) on delete cascade,
+  to_id   uuid not null references minimum.profiles (id) on delete cascade,
+  item    text not null default '',
+  at      timestamptz not null default now(),
+  constraint fives_not_self check (from_id <> to_id),
+  constraint fives_item_format check (item ~ '^[a-z0-9]{0,8}$')
+);
+create index if not exists fives_to_at on minimum.fives (to_id, at);
+create index if not exists fives_from_at on minimum.fives (from_id, at);
+
 -- Вторая линия защиты: даже если кто-то выдаст права на таблицы, без политик RLS строк не видно.
 alter table minimum.profiles enable row level security;
 alter table minimum.links enable row level security;
 alter table minimum.attempts enable row level security;
+alter table minimum.groups enable row level security;
+alter table minimum.members enable row level security;
+alter table minimum.fives enable row level security;
 revoke all on all tables in schema minimum from public;
 do $$
 begin
@@ -130,10 +167,102 @@ as $$
    where p.id = p_id
 $$;
 
+-- Попытка ввести код (друга или группы): не больше 20 в час на человека. false — слишком часто.
+create or replace function minimum.attempt(p_me uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from minimum.attempts a where a.at < now() - interval '1 day';
+  if (select count(*) from minimum.attempts a where a.profile_id = p_me and a.at > now() - interval '1 hour') >= 20 then
+    return false;
+  end if;
+  insert into minimum.attempts (profile_id) values (p_me);
+  return true;
+end
+$$;
+
+-- Видят ли двое прогресс друг друга: приняты в друзья или в одной группе.
+create or replace function minimum.linked(p_a uuid, p_b uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from minimum.links l
+                  where l.accepted and ((l.from_id = p_a and l.to_id = p_b) or (l.from_id = p_b and l.to_id = p_a)))
+      or exists (select 1 from minimum.members a join minimum.members b on b.group_id = a.group_id
+                  where a.profile_id = p_a and b.profile_id = p_b)
+$$;
+
+-- Код группы: 6 символов того же алфавита, что у друга (32 знака — каждый байт даёт знак без перекоса).
+create or replace function minimum.new_group_code()
+returns text
+language sql
+volatile
+set search_path = ''
+as $$
+  select string_agg(substr('23456789ABCDEFGHJKLMNPQRSTUVWXYZ', 1 + get_byte(u.b, i) % 32, 1), '' order by i)
+    from (select uuid_send(gen_random_uuid()) as b) u, generate_series(0, 5) as i
+$$;
+
+-- Группа глазами p_me или null. Снимок друга уже лежит в friends — здесь его не повторяем; свой не нужен.
+create or replace function minimum.group_json(p_me uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object(
+           'id', g.id, 'code', g.code, 'name', g.name, 'owner', g.owner_id, 'since', g.created_at,
+           'members', (
+             select jsonb_agg(jsonb_build_object(
+                      'id', p.id, 'name', p.name, 'seenAt', p.seen_at, 'since', x.joined_at,
+                      'snapshot', case when p.id = p_me or exists (
+                          select 1 from minimum.links l
+                           where l.accepted and ((l.from_id = p_me and l.to_id = p.id) or (l.from_id = p.id and l.to_id = p_me)))
+                        then null else p.snapshot end)
+                    order by x.joined_at, p.id)
+               from minimum.members x
+               join minimum.profiles p on p.id = x.profile_id
+              where x.group_id = g.id))
+    from minimum.members m
+    join minimum.groups g on g.id = m.group_id
+   where m.profile_id = p_me
+$$;
+
+-- После ухода участника: пустая группа удаляется, а группа без создателя переходит к тому, кто в ней дольше всех.
+create or replace function minimum.tidy_group(p_group uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  -- под замком: кто-то мог войти ровно в эту секунду — тогда группа уже не пустая
+  perform 1 from minimum.groups g where g.id = p_group for update;
+  delete from minimum.groups g
+   where g.id = p_group and not exists (select 1 from minimum.members m where m.group_id = g.id);
+  update minimum.groups g
+     set owner_id = (select m.profile_id from minimum.members m where m.group_id = g.id order by m.joined_at, m.profile_id limit 1)
+   where g.id = p_group
+     and not exists (select 1 from minimum.members m where m.group_id = g.id and m.profile_id = g.owner_id);
+end
+$$;
+
 revoke all on function minimum.auth(text) from public;
 revoke all on function minimum.clean_name(text) from public;
 revoke all on function minimum.clean_code(text) from public;
 revoke all on function minimum.me_json(uuid) from public;
+revoke all on function minimum.attempt(uuid) from public;
+revoke all on function minimum.linked(uuid, uuid) from public;
+revoke all on function minimum.new_group_code() from public;
+revoke all on function minimum.group_json(uuid) from public;
+revoke all on function minimum.tidy_group(uuid) from public;
 
 -- ---------- API: функции для приложения
 
@@ -166,10 +295,13 @@ begin
   if (select count(*) from minimum.profiles p where p.created_at > now() - interval '1 hour') >= 30 then
     raise exception 'rate_limited' using errcode = 'P0001';
   end if;
-  -- место: профиль без друзей и запросов, не заходивший 14 дней, уступает его новому
+  -- место: профиль без друзей, запросов и соседей по группе, не заходивший 14 дней, уступает его новому
   delete from minimum.profiles p
    where p.seen_at < now() - interval '14 days'
-     and not exists (select 1 from minimum.links l where l.from_id = p.id or l.to_id = p.id);
+     and not exists (select 1 from minimum.links l where l.from_id = p.id or l.to_id = p.id)
+     and not exists (select 1 from minimum.members a join minimum.members b on b.group_id = a.group_id
+                      where a.profile_id = p.id and b.profile_id <> p.id);
+  delete from minimum.groups g where not exists (select 1 from minimum.members m where m.group_id = g.id);
   if (select count(*) from minimum.profiles) >= 500 then
     raise exception 'full' using errcode = 'P0001';
   end if;
@@ -221,8 +353,9 @@ begin
 end
 $$;
 
--- Синхронизация: (необязательно) опубликовать снимок и получить друзей, входящие и исходящие запросы.
--- Снимки отдаются только принятым друзьям. Имя у исходящего запроса не раскрывается — только код.
+-- Синхронизация: (необязательно) опубликовать снимок и получить друзей, входящие и исходящие запросы,
+-- группу и «пять» за три дня. Снимки отдаются только принятым друзьям и участникам своей группы. Имя у исходящего
+-- запроса не раскрывается — только код. Приложение до v64 лишних ключей (group, fives, gave) не читает.
 create or replace function public.minimum_sync(p_secret text, p_snapshot jsonb default null)
 returns jsonb
 language plpgsql
@@ -271,6 +404,23 @@ begin
         from minimum.links l
         join minimum.profiles p on p.id = l.to_id
        where l.from_id = v_me and not l.accepted
+    ), '[]'::jsonb),
+    'group', minimum.group_json(v_me),
+    'fives', coalesce((
+      select jsonb_agg(jsonb_build_object('id', x.from_id, 'item', x.item, 'at', x.at) order by x.at desc, x.from_id)
+        from (select f.from_id, f.item, f.at
+                from minimum.fives f
+               where f.to_id = v_me and f.at > now() - interval '3 days' and minimum.linked(v_me, f.from_id)
+               order by f.at desc
+               limit 100) x
+    ), '[]'::jsonb),
+    'gave', coalesce((
+      select jsonb_agg(jsonb_build_object('id', x.to_id, 'item', x.item, 'at', x.at) order by x.at desc, x.to_id)
+        from (select f.to_id, f.item, f.at
+                from minimum.fives f
+               where f.from_id = v_me and f.at > now() - interval '3 days'
+               order by f.at desc
+               limit 100) x
     ), '[]'::jsonb)
   );
 end
@@ -290,11 +440,9 @@ declare
   v_to   uuid;
   v_link minimum.links%rowtype;
 begin
-  delete from minimum.attempts a where a.at < now() - interval '1 day';
-  if (select count(*) from minimum.attempts a where a.profile_id = v_me and a.at > now() - interval '1 hour') >= 20 then
+  if not minimum.attempt(v_me) then
     return 'rate_limited';
   end if;
-  insert into minimum.attempts (profile_id) values (v_me);
 
   if v_code !~ '^[2-9A-HJ-NP-Z]{5}$' then
     return 'not_found';
@@ -399,7 +547,217 @@ begin
 end
 $$;
 
--- Выключить друзей: профиль, снимок и все связи удаляются с сервера.
+-- Создать группу. Ответ: created | already (уже в группе).
+create or replace function public.minimum_group_create(p_secret text, p_name text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me    uuid := minimum.auth(p_secret);
+  v_name  text := btrim(left(minimum.clean_name(p_name), 24));
+  v_group uuid;
+  v_try   int := 0;
+begin
+  if v_name = '' then
+    raise exception 'bad_name' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from minimum.members m where m.profile_id = v_me) then
+    return 'already';
+  end if;
+  loop
+    v_try := v_try + 1;
+    if v_try > 20 then
+      raise exception 'busy' using errcode = 'P0001';
+    end if;
+    begin
+      insert into minimum.groups (code, name, owner_id)
+      values (minimum.new_group_code(), v_name, v_me)
+      returning id into v_group;
+      exit;
+    exception when unique_violation then
+      null; -- код занят — пробуем другой
+    end;
+  end loop;
+  insert into minimum.members (profile_id, group_id) values (v_me, v_group) on conflict do nothing;
+  if not found then
+    -- второе касание в ту же секунду уже создало группу
+    delete from minimum.groups g where g.id = v_group;
+    return 'already';
+  end if;
+  return 'created';
+end
+$$;
+
+-- Кто в группе с этим кодом — показать до входа: после него все увидят прогресс друг друга.
+-- Ответ: { status: ok | full | already | other | not_found | rate_limited, name, members: [имена] }.
+create or replace function public.minimum_group_peek(p_secret text, p_code text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me    uuid := minimum.auth(p_secret);
+  v_code  text := minimum.clean_code(p_code);
+  v_group minimum.groups%rowtype;
+  v_mine  uuid;
+  v_names jsonb;
+begin
+  if not minimum.attempt(v_me) then
+    return jsonb_build_object('status', 'rate_limited');
+  end if;
+  select * into v_group from minimum.groups g where g.code = v_code;
+  if not found then
+    return jsonb_build_object('status', 'not_found');
+  end if;
+  select m.group_id into v_mine from minimum.members m where m.profile_id = v_me;
+  select coalesce(jsonb_agg(p.name order by m.joined_at, p.id), '[]'::jsonb) into v_names
+    from minimum.members m join minimum.profiles p on p.id = m.profile_id
+   where m.group_id = v_group.id;
+  return jsonb_build_object(
+    'status', case when v_mine = v_group.id then 'already' when v_mine is not null then 'other'
+                   when jsonb_array_length(v_names) >= 8 then 'full' else 'ok' end,
+    'name', v_group.name, 'members', v_names);
+end
+$$;
+
+-- Войти в группу по коду. Ответ: joined | already | other (сначала выйди из своей) | full | not_found | rate_limited.
+create or replace function public.minimum_group_join(p_secret text, p_code text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me    uuid := minimum.auth(p_secret);
+  v_code  text := minimum.clean_code(p_code);
+  v_group uuid;
+  v_mine  uuid;
+begin
+  if not minimum.attempt(v_me) then
+    return 'rate_limited';
+  end if;
+  -- строка группы — под замком: двое, вошедшие разом, не займут одно последнее место
+  select g.id into v_group from minimum.groups g where g.code = v_code for update;
+  if v_group is null then
+    return 'not_found';
+  end if;
+  select m.group_id into v_mine from minimum.members m where m.profile_id = v_me;
+  if v_mine = v_group then
+    return 'already';
+  end if;
+  if v_mine is not null then
+    return 'other';
+  end if;
+  if (select count(*) from minimum.members m where m.group_id = v_group) >= 8 then
+    return 'full';
+  end if;
+  insert into minimum.members (profile_id, group_id) values (v_me, v_group) on conflict do nothing;
+  return case when found then 'joined' else 'other' end;
+end
+$$;
+
+-- Выйти из группы. Последний закрывает её за собой.
+create or replace function public.minimum_group_leave(p_secret text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me    uuid := minimum.auth(p_secret);
+  v_group uuid;
+begin
+  delete from minimum.members m where m.profile_id = v_me returning m.group_id into v_group;
+  if v_group is null then
+    return false;
+  end if;
+  perform minimum.tidy_group(v_group);
+  return true;
+end
+$$;
+
+-- Переименовать группу — только её создатель.
+create or replace function public.minimum_group_rename(p_secret text, p_name text)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me   uuid := minimum.auth(p_secret);
+  v_name text := btrim(left(minimum.clean_name(p_name), 24));
+begin
+  if v_name = '' then
+    raise exception 'bad_name' using errcode = 'P0001';
+  end if;
+  update minimum.groups g set name = v_name where g.owner_id = v_me;
+  return found;
+end
+$$;
+
+-- Убрать человека из группы — только создатель. Код меняется: по старому обратно не войти.
+create or replace function public.minimum_group_remove(p_secret text, p_id uuid)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me    uuid := minimum.auth(p_secret);
+  v_group uuid;
+  v_try   int := 0;
+begin
+  select g.id into v_group from minimum.groups g where g.owner_id = v_me for update;
+  if v_group is null or p_id = v_me then
+    return false;
+  end if;
+  delete from minimum.members m where m.profile_id = p_id and m.group_id = v_group;
+  if not found then
+    return false;
+  end if;
+  loop
+    v_try := v_try + 1;
+    if v_try > 20 then
+      raise exception 'busy' using errcode = 'P0001';
+    end if;
+    begin
+      update minimum.groups g set code = minimum.new_group_code() where g.id = v_group;
+      return true;
+    exception when unique_violation then
+      null; -- код занят — пробуем другой
+    end;
+  end loop;
+end
+$$;
+
+-- «Дать пять» другу или участнику группы: за привычку (её ключ из снимка) или просто за день (пусто).
+-- Не больше десяти одному человеку в сутки; старше двух недель — стираются.
+create or replace function public.minimum_five(p_secret text, p_id uuid, p_item text default '')
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_me   uuid := minimum.auth(p_secret);
+  v_item text := coalesce(p_item, '');
+begin
+  delete from minimum.fives f where f.at < now() - interval '14 days';
+  if v_item !~ '^[a-z0-9]{0,8}$' or p_id = v_me or not minimum.linked(v_me, p_id) then
+    return false;
+  end if;
+  if (select count(*) from minimum.fives f where f.from_id = v_me and f.to_id = p_id and f.at > now() - interval '1 day') >= 10 then
+    return false;
+  end if;
+  insert into minimum.fives (from_id, to_id, item) values (v_me, p_id, v_item);
+  return true;
+end
+$$;
+
+-- Выключить друзей: профиль, снимок, все связи и место в группе удаляются с сервера.
 create or replace function public.minimum_leave(p_secret text)
 returns boolean
 language plpgsql
@@ -407,10 +765,15 @@ security definer
 set search_path = ''
 as $$
 declare
-  v_me uuid := minimum.auth(p_secret);
+  v_me    uuid := minimum.auth(p_secret);
+  v_group uuid;
 begin
+  delete from minimum.members m where m.profile_id = v_me returning m.group_id into v_group;
   delete from minimum.profiles where id = v_me;
-  return found;
+  if v_group is not null then
+    perform minimum.tidy_group(v_group);
+  end if;
+  return true;
 end
 $$;
 
@@ -424,6 +787,13 @@ revoke all on function public.minimum_accept(text, uuid) from public;
 revoke all on function public.minimum_remove(text, uuid) from public;
 revoke all on function public.minimum_rename(text, text) from public;
 revoke all on function public.minimum_leave(text) from public;
+revoke all on function public.minimum_group_create(text, text) from public;
+revoke all on function public.minimum_group_peek(text, text) from public;
+revoke all on function public.minimum_group_join(text, text) from public;
+revoke all on function public.minimum_group_leave(text) from public;
+revoke all on function public.minimum_group_rename(text, text) from public;
+revoke all on function public.minimum_group_remove(text, uuid) from public;
+revoke all on function public.minimum_five(text, uuid, text) from public;
 
 do $$
 declare
@@ -435,12 +805,16 @@ begin
       foreach f in array array[
         'public.minimum_join(text, text)', 'public.minimum_publish(text, jsonb)', 'public.minimum_sync(text, jsonb)',
         'public.minimum_request(text, text)', 'public.minimum_accept(text, uuid)', 'public.minimum_remove(text, uuid)',
-        'public.minimum_rename(text, text)', 'public.minimum_leave(text)'
+        'public.minimum_rename(text, text)', 'public.minimum_leave(text)',
+        'public.minimum_group_create(text, text)', 'public.minimum_group_peek(text, text)', 'public.minimum_group_join(text, text)',
+        'public.minimum_group_leave(text)', 'public.minimum_group_rename(text, text)', 'public.minimum_group_remove(text, uuid)',
+        'public.minimum_five(text, uuid, text)'
       ] loop
         execute format('grant execute on function %s to %I', f, r);
       end loop;
       foreach f in array array[
-        'minimum.auth(text)', 'minimum.clean_name(text)', 'minimum.clean_code(text)', 'minimum.me_json(uuid)'
+        'minimum.auth(text)', 'minimum.clean_name(text)', 'minimum.clean_code(text)', 'minimum.me_json(uuid)',
+        'minimum.attempt(uuid)', 'minimum.linked(uuid, uuid)', 'minimum.new_group_code()', 'minimum.group_json(uuid)', 'minimum.tidy_group(uuid)'
       ] loop
         execute format('revoke all on function %s from %I', f, r);
       end loop;

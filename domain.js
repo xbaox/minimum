@@ -422,6 +422,11 @@ export const TASK_MAX = 120;
 export const cleanTask = t => cut(String(t ?? '').replace(/\s+/g, ' ').trim(), TASK_MAX);
 export const tasksOf = (s, date) => s.tasks[date] || [];
 const taskKey = t => cleanTask(t).toLocaleLowerCase('ru').replace(/ё/g, 'е');
+// Одна и та же привычка у разных людей (v64) — по названию: регистр, «ё», пробелы и знаки не важны.
+export const habitKey = name => {
+  const t = taskKey(name);
+  return t.replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || t; // название из одних эмодзи — как есть
+};
 
 // Пункт минимума, к которому привязан план: «План на завтра» из шаблона или свой с этими словами в названии.
 // Есть такой — на «Сегодня» есть и карточка плана; составил план на завтра — пункт отмечается сам.
@@ -1029,6 +1034,53 @@ export function itemRates(s, today) {
     }
     return { item, planned, done, rate: planned ? done / planned : null };
   });
+}
+
+// ---------- «Что помогает» (v64): что в отметках связано с закрытыми днями — за восемь недель до вчера. Нигде не хранится.
+// Это связь, а не доказанная причина, поэтому показываем только то, что вряд ли случайно: сон — с проверкой разницы
+// долей, слабое звено — просто счёт. Дни недели не сравниваем: семи пятниц мало, разброс там — шум.
+export const HELPS_DAYS = 56;
+const HELPS_MIN = 14; // меньше двух недель — рано
+const HELPS_SIDE = 5; // ночей «в цель» и «позже» — хотя бы по пять
+
+// Больше ли доля a/n доли b/m не случайно: разница долей больше 1,64 своей ошибки (95 %, в одну сторону).
+const clearlyMore = (a, n, b, m) => {
+  const p = (a + b) / (n + m), se = Math.sqrt(p * (1 - p) * (1 / n + 1 / m));
+  return se > 0 && (a / n - b / m) / se >= 1.64;
+};
+
+// → { n, sleep: { hit: [закрыто, ночей], late: [закрыто, ночей] } | null, weak: { item, out, of, solo } | null } или null.
+// sleep — дни после ночи «в цель» и после поздней; weak — пункт, которого чаще всего нет в пропусках: out — в скольких
+// пропусках он не отмечен, of — в скольких был в плане, solo — сколько дней не закрылись только из-за него.
+export function helps(s, today) {
+  const days = range(maxD(addDays(today, -HELPS_DAYS), s.createdAt), addDays(today, -1))
+    .map(d => ({ d, st: status(s, d, today) })).filter(x => x.st === 'closed' || x.st === 'miss');
+  if (days.length < HELPS_MIN) return null;
+  const side = ok => {
+    const a = days.filter(x => s.sleep.nights[x.d]?.bed && onTarget(s, x.d) === ok);
+    return [a.filter(x => x.st === 'closed').length, a.length];
+  };
+  const hit = side(true), late = side(false);
+  const sleep = hit[1] >= HELPS_SIDE && late[1] >= HELPS_SIDE && clearlyMore(...hit, ...late) ? { hit, late } : null;
+  const missed = days.filter(x => x.st === 'miss').map(x => ({ plan: planOf(s, x.d, today), done: doneOf(s, x.d) }));
+  const links = activeItems(s).map(item => {
+    const of = missed.filter(x => x.plan.includes(item.id)), out = of.filter(x => !x.done.includes(item.id));
+    return { item, out: out.length, of: of.length, solo: out.filter(x => x.plan.every(id => id === item.id || x.done.includes(id))).length };
+  }).filter(l => l.of);
+  const share = l => l.out / l.of;
+  const top = links.slice().sort((a, b) => b.out - a.out || b.solo - a.solo || share(b) - share(a))[0];
+  // Звено слабое, только если выделяется: в день, когда не сделано ничего, «не отмечен» каждый.
+  const rest = links.filter(l => l !== top);
+  const mean = rest.length ? rest.reduce((n, l) => n + share(l), 0) / rest.length : 1;
+  const weak = top && top.out >= 3 && share(top) >= 0.5 && share(top) - mean >= 0.1 ? top : null;
+  return { n: days.length, sleep, weak };
+}
+
+// Сколько пропусков подряд кончилось вчера: 0 — вчера не пропуск. Закрытый после них день — возвращение (v64).
+export function missRun(s, today) {
+  let n = 0;
+  for (let d = addDays(today, -1); d >= s.createdAt && status(s, d, today) === 'miss'; d = addDays(d, -1)) n++;
+  return n;
 }
 
 // ---------- нормализация (заготовка migrate под будущие схемы)

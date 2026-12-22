@@ -4,9 +4,10 @@
 
 const ALPHA = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const CODE_RE = /^[2-9A-HJ-NP-Z]{5}$/;
+const GROUP_FULL = 8;
 
 export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publishable_demo', now = () => new Date() } = {}) {
-  const profiles = [], links = [], attempts = [], calls = [];
+  const profiles = [], links = [], attempts = [], calls = [], groups = [], members = [], fives = [];
   const days = new Map(); // дневник для Daily: «id профиля|дата» → строка (профиль удалят — строки остаются)
   let mode = 'up', seq = 0, rnd = 12345;
   const iso = () => now().toISOString();
@@ -43,13 +44,48 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
     minimum_join: ['p_secret', 'p_name'], minimum_publish: ['p_secret', 'p_snapshot'], minimum_sync: ['p_secret', 'p_snapshot'],
     minimum_request: ['p_secret', 'p_code'], minimum_accept: ['p_secret', 'p_id'], minimum_remove: ['p_secret', 'p_id'],
     minimum_rename: ['p_secret', 'p_name'], minimum_leave: ['p_secret'], minimum_log: ['p_secret', 'p_days'],
+    minimum_group_create: ['p_secret', 'p_name'], minimum_group_peek: ['p_secret', 'p_code'], minimum_group_join: ['p_secret', 'p_code'],
+    minimum_group_leave: ['p_secret'], minimum_group_rename: ['p_secret', 'p_name'], minimum_group_remove: ['p_secret', 'p_id'],
+    minimum_five: ['p_secret', 'p_id', 'p_item'],
   };
-  const newCode = () => {
+  const newCode = (len = 5, list = profiles) => {
     for (;;) {
       let c = '';
-      for (let i = 0; i < 5; i++) c += ALPHA[Math.floor(random() * 32)];
-      if (!profiles.some(p => p.code === c)) return c;
+      for (let i = 0; i < len; i++) c += ALPHA[Math.floor(random() * 32)];
+      if (!list.some(p => p.code === c)) return c;
     }
+  };
+  // Попытки ввести код — друга или группы — на человека общие: 20 в час.
+  const attempt = p => {
+    if (attempts.filter(a => a.id === p.id && ms() - a.at < 3600e3).length >= 20) return false;
+    attempts.push({ id: p.id, at: ms() });
+    return true;
+  };
+  const groupOf = id => groups.find(g => members.some(m => m.profile === id && m.group === g.id)) || null;
+  const membersOf = g => members.filter(m => m.group === g.id).sort((a, b) => a.seq - b.seq);
+  const areFriends = (a, b) => links.some(l => l.accepted && ((l.from === a && l.to === b) || (l.from === b && l.to === a)));
+  const linked = (a, b) => areFriends(a, b) || (!!groupOf(a) && groupOf(a) === groupOf(b));
+  const groupName = s => [...cleanName(s)].slice(0, 24).join('').trim();
+  const join = (g, p, since = iso()) => members.push({ group: g.id, profile: p.id, since, seq: ++seq });
+  const drop = id => {
+    const i = members.findIndex(m => m.profile === id);
+    if (i < 0) return false;
+    const g = groups.find(x => x.id === members[i].group);
+    members.splice(i, 1);
+    const rest = membersOf(g);
+    if (!rest.length) groups.splice(groups.indexOf(g), 1);
+    else if (!rest.some(m => m.profile === g.owner)) g.owner = rest[0].profile;
+    return true;
+  };
+  const groupJson = p => {
+    const g = groupOf(p.id);
+    return g && {
+      id: g.id, code: g.code, name: g.name, owner: g.owner, since: g.since,
+      members: membersOf(g).map(m => {
+        const x = byId(m.profile);
+        return { id: x.id, name: x.name, seenAt: x.seenAt, since: m.since, snapshot: x === p || areFriends(p.id, x.id) ? null : x.snapshot };
+      }),
+    };
   };
 
   function addProfile({ name, code = newCode(), secret = 'secret-' + String(++seq).padStart(40, '0'), snapshot = null, seenAt = iso(), createdAt = iso() }) {
@@ -67,7 +103,11 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
       if (had) return me(had);
       if (profiles.filter(p => ms() - Date.parse(p.createdAt) < 3600e3).length >= 30) fail('rate_limited');
       for (const p of profiles.slice()) {
-        if (ms() - Date.parse(p.seenAt) > 14 * 864e5 && !links.some(l => l.from === p.id || l.to === p.id)) profiles.splice(profiles.indexOf(p), 1);
+        const g = groupOf(p.id);
+        if (ms() - Date.parse(p.seenAt) > 14 * 864e5 && !links.some(l => l.from === p.id || l.to === p.id) && !(g && membersOf(g).length > 1)) {
+          drop(p.id);
+          profiles.splice(profiles.indexOf(p), 1);
+        }
       }
       if (profiles.length >= 500) fail('full');
       return me(addProfile({ name, secret: p_secret }));
@@ -100,12 +140,17 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
           return { id: f.id, code: f.code, name: f.name, at: l.createdAt };
         }),
         outgoing: mine.filter(l => !l.accepted && l.from === p.id).map(l => ({ id: l.to, code: byId(l.to).code, at: l.createdAt })),
+        // api.groupsOn = false — сервер до миграции v64: этих ключей в ответе нет
+        ...(api.groupsOn ? {
+          group: groupJson(p),
+          fives: fives.filter(f => f.to === p.id && ms() - Date.parse(f.at) < 3 * 864e5 && linked(p.id, f.from)).map(f => ({ id: f.from, item: f.item, at: f.at })).reverse(),
+          gave: fives.filter(f => f.from === p.id && ms() - Date.parse(f.at) < 3 * 864e5).map(f => ({ id: f.to, item: f.item, at: f.at })).reverse(),
+        } : {}),
       };
     },
     minimum_request({ p_secret, p_code }) {
       const p = auth(p_secret);
-      if (attempts.filter(a => a.id === p.id && ms() - a.at < 3600e3).length >= 20) return 'rate_limited';
-      attempts.push({ id: p.id, at: ms() });
+      if (!attempt(p)) return 'rate_limited';
       const code = cleanCode(p_code);
       if (!CODE_RE.test(code)) return 'not_found';
       const to = profiles.find(x => x.code === code);
@@ -161,8 +206,62 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
       for (const [d, r] of list) days.set(`${p.id}|${d}`, { ...r, updatedAt: iso() });
       return { on: true, n: list.length };
     },
+    minimum_group_create({ p_secret, p_name }) {
+      const p = auth(p_secret), name = groupName(p_name);
+      if (!name) fail('bad_name');
+      if (groupOf(p.id)) return 'already';
+      const g = { id: uuid(), code: newCode(6, groups), name, owner: p.id, since: iso() };
+      groups.push(g);
+      join(g, p);
+      return 'created';
+    },
+    minimum_group_peek({ p_secret, p_code }) {
+      const p = auth(p_secret);
+      if (!attempt(p)) return { status: 'rate_limited' };
+      const g = groups.find(x => x.code === cleanCode(p_code));
+      if (!g) return { status: 'not_found' };
+      const mine = groupOf(p.id), names = membersOf(g).map(m => byId(m.profile).name);
+      return { status: mine === g ? 'already' : mine ? 'other' : names.length >= GROUP_FULL ? 'full' : 'ok', name: g.name, members: names };
+    },
+    minimum_group_join({ p_secret, p_code }) {
+      const p = auth(p_secret);
+      if (!attempt(p)) return 'rate_limited';
+      const g = groups.find(x => x.code === cleanCode(p_code));
+      if (!g) return 'not_found';
+      const mine = groupOf(p.id);
+      if (mine) return mine === g ? 'already' : 'other';
+      if (membersOf(g).length >= GROUP_FULL) return 'full';
+      join(g, p);
+      return 'joined';
+    },
+    minimum_group_leave({ p_secret }) {
+      return drop(auth(p_secret).id);
+    },
+    minimum_group_rename({ p_secret, p_name }) {
+      const p = auth(p_secret), name = groupName(p_name);
+      if (!name) fail('bad_name');
+      const g = groups.find(x => x.owner === p.id);
+      if (g) g.name = name;
+      return !!g;
+    },
+    minimum_group_remove({ p_secret, p_id }) {
+      const p = auth(p_secret), g = groups.find(x => x.owner === p.id);
+      if (!g || p_id === p.id || !members.some(m => m.group === g.id && m.profile === p_id)) return false;
+      drop(p_id);
+      g.code = newCode(6, groups);
+      return true;
+    },
+    minimum_five({ p_secret, p_id, p_item = '' }) {
+      const p = auth(p_secret), item = p_item ?? '';
+      if (!/^[a-z0-9]{0,8}$/.test(item) || p_id === p.id || !linked(p.id, p_id)) return false;
+      if (fives.filter(f => f.from === p.id && f.to === p_id && ms() - Date.parse(f.at) < 864e5).length >= 10) return false;
+      fives.push({ from: p.id, to: p_id, item, at: iso() });
+      return true;
+    },
     minimum_leave({ p_secret }) {
       const p = auth(p_secret);
+      drop(p.id);
+      for (let i = fives.length - 1; i >= 0; i--) if (fives[i].from === p.id || fives[i].to === p.id) fives.splice(i, 1);
       profiles.splice(profiles.indexOf(p), 1);
       for (let i = links.length - 1; i >= 0; i--) if (links[i].from === p.id || links[i].to === p.id) links.splice(i, 1);
       return true;
@@ -180,7 +279,8 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
     if (mode === 'down') return res(503, '<html>Service Unavailable</html>');
     if (init.method !== 'POST' || (init.headers || {}).apikey !== key) return res(401, JSON.stringify({ message: 'Invalid API key' }));
     // PostgREST ищет функцию по именам аргументов: лишний или незнакомый — «нет такой функции».
-    if (!fns[fn] || Object.keys(body).some(k => !ARGS[fn].includes(k))) return res(404, JSON.stringify({ code: 'PGRST202', message: `Could not find the function public.${fn}` }));
+    const missing = !api.groupsOn && (fn.startsWith('minimum_group') || fn === 'minimum_five');
+    if (!fns[fn] || missing || Object.keys(body).some(k => !ARGS[fn].includes(k))) return res(404, JSON.stringify({ code: 'PGRST202', message: `Could not find the function public.${fn}` }));
     if ('p_id' in body && !UUID.test(String(body.p_id))) return res(400, JSON.stringify({ code: '22P02', message: 'invalid input syntax for type uuid' }));
     try {
       return res(200, JSON.stringify(fns[fn](body) ?? null));
@@ -196,8 +296,16 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
     links.push({ from: a.id, to: b.id, accepted, createdAt: iso(), acceptedAt: accepted ? iso() : null });
   }
 
+  // Собрать группу напрямую: первый — создатель.
+  function gather(name, people, since = iso()) {
+    const g = { id: uuid(), code: newCode(6, groups), name, owner: people[0].id, since };
+    groups.push(g);
+    for (const p of people) join(g, p, since);
+    return g;
+  }
+
   const api = {
-    url, key, fetch, calls, profiles, links, days, addProfile, befriend, rejectSnapshots: false,
+    url, key, fetch, calls, profiles, links, days, groups, members, fives, addProfile, befriend, gather, rejectSnapshots: false, groupsOn: true,
     get mode() {
       return mode;
     },

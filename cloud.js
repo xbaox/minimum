@@ -1,6 +1,7 @@
 // Минимум — друзья через Supabase. Личность — секрет устройства (256 бит; на сервере — только его sha256):
 // ни почты, ни паролей, ни сессий, которые истекают. Отметки живут на телефоне и работают без сети;
 // на сервер уходит только снимок для друзей (share.js) — после изменений, при открытии и уходе в фон.
+// Группа (v64) — те же снимки, но по одному коду на всех; «пять» — кому и за какую привычку, без текста.
 // Без supabase-js: POST /rest/v1/rpc/minimum_* с publishable-ключом в заголовке apikey (роль anon).
 // Все проверки — в функциях базы (supabase/friends.sql): таблицы снаружи не видны вовсе.
 
@@ -19,7 +20,11 @@ export const CACHE_KEY = 'minimum.cloud-cache';
 export const DAILY_KEY = 'minimum.daily'; // дневник для Daily (v63): что уже ушло на сервер
 const DAILY_RECHECK = 864e5; // дневник выключен на сервере — спрашиваем снова не чаще раза в сутки
 export const CODE_RE = /^[2-9A-HJ-NP-Z]{5}$/;
+export const GROUP_CODE_RE = /^[2-9A-HJ-NP-Z]{6}$/; // код группы на знак длиннее: поле ввода одно, путаницы нет
 export const NAME_MAX = 40;
+export const GROUP_NAME_MAX = 24;
+export const GROUP_MAX = 8;
+const SEEN_MAX = 80; // закрытых карточек «Новое» помним столько: карточка всё равно живёт три дня
 const PUBLISH_DELAY = 2500; // отметки подряд уходят одним снимком
 const SYNC_GAP = 8000; // чаще не спрашиваем сервер без нужды
 const TIMEOUT = 15000;
@@ -32,6 +37,8 @@ const LOOKALIKE = { А: 'A', В: 'B', С: 'C', Е: 'E', Н: 'H', К: 'K', М: 'M
 // Код друга из ввода: «k7m-2p» → «K7M2P». Имя — как его почистит сервер.
 export const cleanCode = s => String(s ?? '').toUpperCase().replace(/[А-ЯЁ]/g, ch => LOOKALIKE[ch] || '').replace(/[^0-9A-Z]/g, '');
 export const cleanName = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').replace(/\s+/g, ' ').trim().slice(0, NAME_MAX);
+
+export const cleanGroupName = s => [...cleanName(s)].slice(0, GROUP_NAME_MAX).join('').trim();
 
 export class CloudError extends Error {
   constructor(kind, status = 0) {
@@ -72,14 +79,30 @@ function normDoc(raw) {
     sleep: o.sleep !== false,
     onepct: o.onepct !== false,
     sent: id ? str(o.sent, 40) : '',
+    // Карточки «Новое у друзей», которые закрыли, и до какого мига показаны «Дают пять» (v64).
+    seen: Array.isArray(o.seen) ? o.seen.filter(x => typeof x === 'string' && x).map(x => x.slice(0, 40)).slice(-SEEN_MAX) : [],
+    fiveSeen: typeof o.fiveSeen === 'string' && !Number.isNaN(Date.parse(o.fiveSeen)) ? o.fiveSeen : '',
   };
 }
 
 // Ответ сервера о друзьях — тоже недоверенные данные: только ожидаемые поля и типы.
+const list = (a, f) => (Array.isArray(a) ? a.filter(isObj).map(f).filter(x => x.id) : []);
+const time = v => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : '');
+
+// Группа (v64): код, имя, кто создал и участники в порядке входа (и я тоже; мой снимок и снимки друзей сервер не повторяет).
+function normGroup(g) {
+  if (!isObj(g) || !GROUP_CODE_RE.test(g.code)) return null;
+  return {
+    id: str(g.id, 64), code: g.code, name: cleanGroupName(g.name) || 'Группа', owner: str(g.owner, 64),
+    members: list(g.members, m => ({
+      id: str(m.id, 64), name: cleanName(m.name) || '—', snapshot: isObj(m.snapshot) ? m.snapshot : null, seenAt: time(m.seenAt), since: time(m.since),
+    })).slice(0, GROUP_MAX),
+  };
+}
+
 function normCache(raw) {
   if (!isObj(raw)) return null;
-  const list = (a, f) => (Array.isArray(a) ? a.filter(isObj).map(f).filter(x => x.id) : []);
-  const time = v => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : '');
+  const five = f => ({ id: str(f.id, 64), item: /^[a-z0-9]{1,8}$/.test(f.item) ? f.item : '', at: time(f.at) });
   return {
     at: time(raw.at),
     now: time(raw.now),
@@ -89,6 +112,10 @@ function normCache(raw) {
     })),
     incoming: list(raw.incoming, f => ({ id: str(f.id, 64), code: str(f.code, 8), name: cleanName(f.name) || '—', at: time(f.at) })),
     outgoing: list(raw.outgoing, f => ({ id: str(f.id, 64), code: str(f.code, 8), at: time(f.at) })),
+    groups: raw.groups === true, // сервер умеет группы (до миграции v64 — нет, и на экране их нет)
+    group: normGroup(raw.group),
+    fives: list(raw.fives, five).filter(f => f.at).slice(0, 100),
+    gave: list(raw.gave, five).filter(f => f.at).slice(0, 100),
   };
 }
 
@@ -251,7 +278,7 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
           doc.code = r.me.code;
           doc.name = cleanName(r.me.name) || doc.name;
         }
-        cache = normCache({ ...r, at: new Date(t()).toISOString() });
+        cache = normCache({ ...r, groups: isObj(r) && 'group' in r, at: new Date(t()).toISOString() });
         const srv = Date.parse(r?.now);
         if (!Number.isNaN(srv)) skew = srv - t();
         ok();
@@ -397,6 +424,36 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
     get cache() {
       return cache;
     },
+    // Все, чей прогресс виден: друзья, потом участники группы, которые не в друзьях. since — с какого мига видим друг
+    // друга; joined — когда человек вошёл в группу, если это случилось при мне.
+    get people() {
+      if (!cache) return [];
+      const g = cache.group, mine = g?.members.find(m => m.id === doc.id);
+      const later = m => !!mine && Date.parse(m.since) > Date.parse(mine.since); // вошёл после меня
+      const at = m => (later(m) || !mine ? m.since : mine.since);
+      const joined = m => (later(m) ? m.since : '');
+      const out = cache.friends.map(f => {
+        const m = g?.members.find(x => x.id === f.id);
+        return { ...f, friend: true, member: !!m, joined: m ? joined(m) : '' };
+      });
+      for (const m of g?.members || []) {
+        if (m.id !== doc.id && !out.some(f => f.id === m.id)) out.push({ ...m, code: '', since: at(m), friend: false, member: true, joined: joined(m) });
+      }
+      return out;
+    },
+    // Сервер умеет группы и «пять» (миграция v64 на месте).
+    get groups() {
+      return !!cache?.groups;
+    },
+    get group() {
+      return cache?.group || null;
+    },
+    get seen() {
+      return doc.seen;
+    },
+    get fiveSeen() {
+      return doc.fiveSeen;
+    },
     // Дневник для Daily: on | off | '' (ещё не спрашивали сервер).
     get daily() {
       return daily.on;
@@ -521,6 +578,93 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
       saveDoc();
       saveCache();
       onChange();
+    },
+
+    // ---------- группа и «пять» (v64)
+
+    // → created | already
+    async createGroup(name) {
+      const n = cleanGroupName(name);
+      if (!n) throw new CloudError('bad_name');
+      const r = await act('minimum_group_create', { p_name: n });
+      await sync({ force: true });
+      return r;
+    },
+
+    // Кто в группе — показать до входа. → { status: ok | full | already | other | not_found | rate_limited, name, members }
+    async peekGroup(code) {
+      const c = cleanCode(code);
+      if (!GROUP_CODE_RE.test(c)) return { status: 'not_found', name: '', members: [] };
+      const r = await act('minimum_group_peek', { p_code: c });
+      return {
+        status: typeof r?.status === 'string' ? r.status : 'error', name: cleanGroupName(r?.name),
+        members: Array.isArray(r?.members) ? r.members.map(cleanName).filter(Boolean).slice(0, GROUP_MAX) : [],
+      };
+    },
+
+    // → joined | already | other | full | not_found | rate_limited
+    async joinGroup(code) {
+      const r = await act('minimum_group_join', { p_code: cleanCode(code) });
+      await sync({ force: true });
+      return typeof r === 'string' ? r : 'error';
+    },
+
+    async leaveGroup() {
+      try {
+        await act('minimum_group_leave', {});
+      } finally {
+        await sync({ force: true });
+      }
+    },
+
+    async renameGroup(name) {
+      const n = cleanGroupName(name);
+      if (!n) throw new CloudError('bad_name');
+      const r = await act('minimum_group_rename', { p_name: n });
+      await sync({ force: true });
+      return r === true;
+    },
+
+    // Убрать человека из своей группы: код группы при этом меняется.
+    async removeMember(id) {
+      try {
+        return (await act('minimum_group_remove', { p_id: id })) === true;
+      } finally {
+        await sync({ force: true });
+      }
+    },
+
+    // «Дать пять»: видно сразу, не ушло — отметка снимается. item — ключ новой привычки или пусто (за день).
+    async five(id, item = '') {
+      if (!cache) return false;
+      const mark = { id, item, at: new Date(t() + skew).toISOString() };
+      cache.gave = [mark, ...cache.gave];
+      saveCache();
+      onChange();
+      const undo = () => {
+        if (cache) cache.gave = cache.gave.filter(g => g !== mark);
+        saveCache();
+        onChange();
+      };
+      try {
+        const ok = (await act('minimum_five', { p_id: id, p_item: item })) === true;
+        if (!ok) undo();
+        return ok;
+      } catch (e) {
+        undo();
+        throw e;
+      }
+    },
+
+    // Карточку «Новое» закрыли — больше не показываем.
+    dismiss(key) {
+      doc.seen = [...doc.seen.filter(k => k !== key), key].slice(-SEEN_MAX);
+      saveDoc();
+    },
+    seeFives(at) {
+      if (!(Date.parse(at) > (Date.parse(doc.fiveSeen) || 0))) return;
+      doc.fiveSeen = at;
+      saveDoc();
     },
 
     // Что видят друзья: скрытые пункты, сон, «1% недели».

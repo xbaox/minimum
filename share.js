@@ -16,6 +16,9 @@ export const SEC_DAYS = 21; // разделы друзьям — отметки 
 export const SEC_NOTE_DAYS = 7; // записи «Что сделано» — за неделю
 export const SEC_NOTE_SHARE = 200; // и не длиннее двухсот знаков
 const NOTES_IN_FEED = 3; // записей в ленте «Изменения» — не больше трёх свежих: остальное не вытесняют
+export const FRESH_DAYS = 7; // новая привычка неделю едет в снимке со своим постоянным ключом
+export const NEWS_DAYS = 3; // карточка о новом у друга живёт три дня
+const NEWS_STREAK = 7; // круглая серия — новость с недели: «серия 3 дня» есть у каждого
 export const HIDDEN_COLOR = 'gray';
 const MAX_ITEMS = 60, MAX_WEEKLY = 20; // больше в чужом снимке — мусор, а не привычки
 
@@ -65,6 +68,13 @@ export function deviceZone() {
   } catch {
     return '';
   }
+}
+
+// Короткий ключ пункта из его uuid (FNV-1a): постоянный, в отличие от номера в снимке, и самого uuid не выдаёт.
+export function itemKey(id) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
 }
 
 // Снимок своего состояния. prefs: { tz, hidden: [id пунктов], sleep, onepct, sections: [id открытых разделов] }.
@@ -134,6 +144,12 @@ export function shareOf(S, today, { tz = '', hidden = [], sleep = true, onepct =
       ...(Object.keys(t).length ? { t } : {}),
     };
   });
+  // Номер пункта меняется с порядком, а карточка «Новая привычка» у друзей должна помнить, что её уже закрыли, и
+  // «дать пять» — попасть в ту самую привычку: у добавленных за неделю в снимке есть и постоянный ключ (v64).
+  const fresh = {};
+  for (const it of [...S.items, ...S.weekly]) {
+    if (!it.archivedAt && !hide.has(it.id) && it.addedAt > createdAt && it.addedAt > D.addDays(today, -FRESH_DAYS)) fresh[ids.get(it.id)] = itemKey(it.id);
+  }
   return {
     schema: 1,
     createdAt,
@@ -148,12 +164,12 @@ export function shareOf(S, today, { tz = '', hidden = [], sleep = true, onepct =
       ? { goalBed: S.sleep.goalBed, goalWake: S.sleep.goalWake, targets: S.sleep.targets.map(t => ({ ...t })), nights }
       : { targets: [], nights: {} },
     reviews,
-    meta: { v: SHARE_V, tz, day: today, hidden: [...hide].map(id => ids.get(id)), sleep: !!sleep, onepct: !!onepct },
+    meta: { v: SHARE_V, tz, day: today, hidden: [...hide].map(id => ids.get(id)), sleep: !!sleep, onepct: !!onepct, ...(Object.keys(fresh).length ? { fresh } : {}) },
   };
 }
 
 // Чужой снимок → { F (нормализованное состояние), today (логический день друга сейчас), day (день снимка),
-// tz, hidden, sleep, onepct } или null. Снимок — недоверенные данные: всё проходит через normalize,
+// tz, hidden, sleep, onepct, fresh (номер → ключ новых привычек) } или null. Снимок — недоверенные данные: всё проходит через normalize,
 // текст в интерфейс попадает только текстовыми узлами.
 export function readShare(doc, now = new Date()) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
@@ -184,7 +200,11 @@ export function readShare(doc, now = new Date()) {
   for (const id of Object.keys(F.secMarks)) F.secMarks[id] = F.secMarks[id].filter(d => d <= today);
   for (const o of Object.values(F.secDays)) for (const d of Object.keys(o)) if (d > today) delete o[d];
   const hidden = new Set((Array.isArray(meta.hidden) ? meta.hidden : []).filter(id => typeof id === 'string' && known.has(id)));
-  return { F, today, day, tz, hidden, sleep: meta.sleep !== false, onepct: meta.onepct !== false };
+  const fresh = {};
+  if (meta.fresh && typeof meta.fresh === 'object' && !Array.isArray(meta.fresh)) {
+    for (const [id, k] of Object.entries(meta.fresh)) if (known.has(id) && typeof k === 'string' && /^[a-z0-9]{1,8}$/.test(k)) fresh[id] = k;
+  }
+  return { F, today, day, tz, hidden, sleep: meta.sleep !== false, onepct: meta.onepct !== false, fresh };
 }
 
 // plans + days из снимка → days состояния v2. Битые записи пропускаются.
@@ -331,4 +351,83 @@ export function changes({ F, today, hidden = new Set(), sleep = true, onepct = t
   }
   out.sort((a, b) => (a.date === b.date ? ORDER[a.kind] - ORDER[b.kind] : a.date < b.date ? 1 : -1));
   return out.slice(0, limit);
+}
+
+// ---------- вместе (v64): новое у друзей, одинаковые привычки, неделя группы. Всё — из тех же снимков: отдельного
+// журнала событий на сервере нет. person — { id, name, view: readShare(…) | null, since: ISO «с этого мига видим друг
+// друга», joined: ISO входа в группу (если позже моего) | '' }.
+
+const live = v => [...v.F.items.map(item => ({ item, weekly: false })), ...v.F.weekly.map(item => ({ item, weekly: true }))]
+  .filter(x => !x.item.archivedAt && !v.hidden.has(x.item.id));
+const doneToday = (v, x) => (x.weekly ? (v.F.weekMarks[x.item.id] || []).includes(v.today) : D.doneOf(v.F, v.today).includes(x.item.id));
+
+// Новое за три последних дня (по часам самого человека), не раньше дня, когда стали видеть друг друга:
+//   add — новая привычка (item, weekly; five — её ключ для «дать пять»); streak — круглая серия с недели (n);
+//   join — человек вошёл в группу. Свежие сверху. Скрытый пункт — не новость; привычка, которая была под тем же
+//   именем раньше (стала счётчиком, вернулась), — тоже.
+export function newsOf(people) {
+  const out = [];
+  people.forEach((person, order) => {
+    const v = person.view, pid = String(person.id).slice(-12);
+    if (person.joined) {
+      const date = logicalDateIn(v?.tz || deviceZone(), new Date(person.joined));
+      out.push({ kind: 'join', key: `${pid}:j${date}`, person, date, five: '', order });
+    }
+    if (!v) return;
+    const { F, today } = v;
+    const since = person.since ? logicalDateIn(v.tz, new Date(person.since)) : '';
+    let from = D.addDays(today, -(NEWS_DAYS - 1));
+    if (since > from) from = since;
+    for (const { item, weekly } of live(v)) {
+      if (item.addedAt <= F.createdAt || item.addedAt < from || item.addedAt > today) continue;
+      const name = D.habitKey(item.name);
+      if ([...F.items, ...F.weekly].some(x => x.addedAt < item.addedAt && D.habitKey(x.name) === name)) continue;
+      const five = v.fresh[item.id] || '';
+      out.push({ kind: 'add', key: `${pid}:${five || itemKey(name)}`, person, date: item.addedAt, item, weekly, five, order });
+    }
+    const date = D.status(F, today, today) === 'closed' ? today : D.addDays(today, -1);
+    if (date < from || D.status(F, date, today) !== 'closed') return;
+    const n = D.history(F, today).streak;
+    if (n >= NEWS_STREAK && D.isMilestone(n)) out.push({ kind: 'streak', key: `${pid}:s${n}.${date}`, person, date, n, five: '', order });
+  });
+  const KIND = { add: 0, join: 1, streak: 2 };
+  return out.sort((a, b) => (a.date !== b.date ? (a.date < b.date ? 1 : -1) : KIND[a.kind] - KIND[b.kind] || a.order - b.order));
+}
+
+// «Вместе»: у кого есть привычка с таким же названием и отмечена ли она сегодня (по его дню).
+// → Map(habitKey → [{ person, done }]); скрытые пункты не выдаём.
+export function togetherOf(people) {
+  const map = new Map();
+  for (const person of people) {
+    if (!person.view) continue;
+    const mine = new Map();
+    for (const x of live(person.view)) {
+      const k = D.habitKey(x.item.name);
+      if (k) mine.set(k, mine.get(k) || doneToday(person.view, x));
+    }
+    for (const [k, done] of mine) {
+      if (!map.has(k)) map.set(k, []);
+      map.get(k).push({ person, done });
+    }
+  }
+  return map;
+}
+
+// Неделя группы с понедельника monday: views — снимки участников по порядку (null — ещё не прислал). Плитка — закрытый
+// день; пропуск от «ещё не было» не отличаем: группа складывает общее, а не ищет виноватых. can — сколько дней недели
+// вообще можно закрыть (без дней до приложения), all — дни, которые закрыли все.
+export function groupWeek(views, monday) {
+  const days = D.range(monday, D.addDays(monday, 6));
+  const rows = views.map(v => days.map(d => {
+    if (!v) return 'none';
+    const st = D.status(v.F, d, v.today);
+    return st === 'closed' ? 'closed' : d > v.today ? 'future' : st === 'pending' ? 'pending' : 'none';
+  }));
+  const seen = rows.filter((_, i) => views[i]);
+  return {
+    rows,
+    closed: rows.flat().filter(st => st === 'closed').length,
+    can: views.reduce((n, v) => n + (v ? days.filter(d => d >= v.F.createdAt).length : 0), 0),
+    all: days.map((_, i) => seen.length > 1 && seen.length === views.length && seen.every(r => r[i] === 'closed')),
+  };
 }
