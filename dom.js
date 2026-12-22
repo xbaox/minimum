@@ -435,10 +435,12 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
       return false;
     }
     if (round) burst(el, ['var(--sun-1)', 'var(--sun-2)', 'var(--sun-3)', color], { n: 24, spread: 0.9, delay: 160, stars: 'var(--fly)', theme });
-    // Прокрутили (экран или лист) — плашка отстала бы от строки: тает сразу.
+    // Прокрутили (экран или лист) — плашка отстала бы от строки: тает сразу. Но если экран сам сдвинулся под выросшим
+    // героем закрытого дня, строка осталась на месте — и плашка с ней (v67).
     let gone = false;
+    const mid = () => { const m = origin.getBoundingClientRect(); return m.top + m.height / 2; }, at = mid();
     const away = () => {
-      if (gone || !el.isConnected) return;
+      if (gone || !el.isConnected || (origin.isConnected && Math.abs(mid() - at) < 4)) return;
       gone = true;
       const o = win.getComputedStyle(el).opacity;
       an.cancel();
@@ -446,7 +448,7 @@ export function createDOM(win, { skyIdle = 60e3 } = {}) {
       if (out) done(out).then(() => el.remove());
       else el.remove();
     };
-    doc.addEventListener('scroll', away, { capture: true, once: true, passive: true });
+    doc.addEventListener('scroll', away, { capture: true, passive: true });
     done(an).then(() => {
       doc.removeEventListener('scroll', away, { capture: true });
       if (!gone) el.remove();

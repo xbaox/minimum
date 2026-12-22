@@ -475,6 +475,31 @@ test('число перекатывается в свою сторону: «6 ч
   close();
 });
 
+test('плашка голоса: прокрутили — тает сразу; экран сдвинулся, а строка на месте — остаётся (v67)', async () => {
+  const e = env({ animate: true });
+  // анимации не заканчиваются сами: плашка живёт свои 2,2 с
+  const animate = e.win.Element.prototype.animate;
+  e.win.Element.prototype.animate = function (...args) { const a = animate.apply(this, args); a.finished = new Promise(ok => { a.cancel = () => { a.state = 'cancelled'; ok(); }; }); return a; };
+  const mark = e.doc.createElement('i');
+  e.root.append(mark);
+  let top = 400;
+  mark.getBoundingClientRect = () => ({ top, left: 350, right: 376, width: 26, height: 26, bottom: top + 26 });
+  assert.equal(e.M.vote(mark, { over: '47-й голос за', text: 'спортивный человек', color: 'red', glyph: 'M0 0' }), true);
+  const pill = e.doc.querySelector('.vote'), own = e.calls.find(c => c.el === pill);
+  const scroll = () => e.doc.dispatchEvent(new e.win.Event('scroll'));
+  scroll();
+  assert.equal(own.state, 'running', 'строка на месте — плашка с ней');
+  top = 360;
+  scroll();
+  assert.equal(own.state, 'cancelled', 'строка уехала — плашка тает');
+  const n = e.calls.length;
+  await Promise.resolve();
+  top = 300;
+  scroll();
+  assert.equal(e.calls.length, n, 'один раз');
+  e.close();
+});
+
 test('небо (v61): минута без касаний — стихает, касание — оживает; гирлянда дотлевает и горит ровно; в фоне — пауза', async () => {
   const { win, doc, M, calls, close } = env({ animate: true, opts: { skyIdle: 40 } });
   const wait = ms => new Promise(ok => setTimeout(ok, ms));

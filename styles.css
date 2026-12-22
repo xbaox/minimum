@@ -1566,6 +1566,7 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 
 .vote {
   position: absolute;
+  z-index: 1; /* поверх салюта из той же строки: текст читается сразу */
   display: flex;
   align-items: center;
   gap: var(--u10);

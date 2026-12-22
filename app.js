@@ -147,6 +147,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   };
   let S, today, reg = null, reloading = false, lastCheck = Date.now(), closing = false, pendingTime = null;
   let dayTimer, tickTimer, toastTimer, nightTimer, friendsTimer, cloudTimer;
+  let grip = null; // строка «Сегодня» под пальцем: ближайший render оставит её на том же месте экрана
 
   let ls;
   try {
@@ -295,6 +296,8 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     else if (!ui.setup) ui.setup = { step: 0, dir: 0, name: cloud.me.name || '', code: '', busy: false, err: '', result: '' };
     const screen = setup ? setupScreen() : ui.tab === 'today' ? todayScreen() : ui.tab === 'progress' ? progressScreen() : ui.tab === 'friends' ? friendsScreen() : settingsScreen();
     const asks = cloud.joined ? cloud.cache?.incoming.length || 0 : 0;
+    const held = grip && !inView(root.querySelector('main .hero .rings')) ? grip : null, heldAt = held?.getBoundingClientRect().top;
+    grip = null;
     const before = M.measure(root);
     const entered = M.patch(root, [
       defs(),
@@ -317,6 +320,10 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     ].filter(Boolean));
     // Высота полей — до FLIP: иначе блоки под ними «прыгали» бы на каждом касании.
     for (const t of root.querySelectorAll('textarea.area')) if (t.__sized !== t.value) autosize(t);
+    // День закрыт, а герой выше, за экраном, вырос — прокрутка сдвигается на столько же (v67): список не уезжает
+    // из-под пальца, салют и плашка голоса — над своей строкой. Новый Safari и Chrome делают это сами: сдвига уже нет.
+    const shift = held?.isConnected ? held.getBoundingClientRect().top - heldAt : 0;
+    if (Math.abs(shift) > 0.5) (doc.scrollingElement || doc.documentElement).scrollTop += shift;
     M.flip(before, entered);
     entrance(entered);
     doc.body.classList.toggle('locked', modal);
@@ -964,7 +971,11 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     }
     save();
     M.haptic();
-    closeSheet(party ? celebrate : null);
+    if (!party) return closeSheet();
+    closeSheet(() => {
+      grip = root.querySelector('main .list-plan > :last-child'); // строка, из которой открыли план
+      dayClosed(grip);
+    });
   }
 
   // ---------- разделы на «Сегодня» (v58): ниже минимума, своим цветом отметки; на героя и серию не влияют.
@@ -1206,13 +1217,10 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const it = D.findItem(S, id);
     const v = it?.who && D.doneOf(S, date).includes(id) ? voteOf(it.who) : null;
     M.haptic();
+    grip = ui.sheet ? null : el;
     commit();
     showVote(v, el, it?.color);
-    if (date === today && !was && D.status(S, today, today) === 'closed') {
-      const all = groupClosed(); // своим днём закрыли день всей группы (v64)
-      celebrate(all);
-      if (all) toast('День закрыт у всей группы');
-    }
+    if (date === today && !was && D.status(S, today, today) === 'closed') dayClosed(el);
   }
 
   // ---------- «Кто я» (v61): по Клиру каждое действие — голос за того, кем становишься. Отметка привычки с «я» —
@@ -1367,10 +1375,26 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     commit();
   }
 
+  // День только что закрыт касанием — праздник; своим днём закрыли день всей группы (v64) — крупнее и словами.
+  function dayClosed(row) {
+    const all = groupClosed();
+    celebrate(all, row);
+    if (all) toast('День закрыт у всей группы');
+  }
+
+  // Середина элемента на виду: не под шапкой — экрана или листа — и не под таб-баром.
+  function inView(el) {
+    if (!el) return false;
+    const box = x => x?.getBoundingClientRect(), r = box(el), y = r.top + r.height / 2, panel = el.closest('.sheet-panel');
+    const top = box((panel || root).querySelector(panel ? '.sheet-head' : '.topbar')), low = !panel && box(root.querySelector('.tabbar'));
+    return y >= (top ? top.bottom : 0) && y <= (low ? low.top : win.innerHeight);
+  }
+
   // Праздник закрытия дня: толчок колец, конфетти цветами пунктов со звёздами, огонёк серии; «я» дня всплывает
-  // в герое (data-enter). Сам переход героя
-  // в закатный и волна света по полосе — CSS (класс closed). Всего ≈ 1,3 с, один раз, без звука.
-  function celebrate(all = false) {
+  // в герое (data-enter). Сам переход героя в закатный и волна света по полосе — CSS (класс closed). Всего ≈ 1,3 с,
+  // один раз, без звука. До последнего пункта пришлось прокрутить и колец не видно — салют там, где касание (v67):
+  // из строки row, а звёзды — над отметками минимума на виду.
+  function celebrate(all, row) {
     if (!M.motion()) return;
     const { streak } = D.history(S, today);
     const theme = D.skyOf(S.ui.theme, today);
@@ -1381,16 +1405,23 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     // День закрыли из листа дня — салют от его колец, герой за листом не виден.
     const dayRings = ui.sheet?.kind === 'day' && root.querySelector('.sheet .day-rings');
     if (dayRings) {
-      pulse(dayRings, 120);
-      return M.burst(dayRings, colors, { n: big ? 30 : 20, spread: 0.8, delay: 140, stars: 'var(--sun-2)', theme });
+      const from = !inView(dayRings) && inView(row) ? row : dayRings;
+      if (from === dayRings) pulse(dayRings, 120);
+      return M.burst(from, colors, { n: big ? 30 : 20, spread: 0.8, delay: 140, stars: 'var(--sun-2)', theme });
     }
     const heroEl = root.querySelector('main .hero:not(.hero-streak)');
     const ringsEl = heroEl?.querySelector('.rings');
     if (!ringsEl) return;
-    pulse(ringsEl, 300);
-    M.burst(ringsEl, colors, { n: big ? 44 : 28, spread: big ? 1.35 : 1, delay: 320, stars: 'var(--on-sun)', theme }); // звёзды и фигуры темы (v61)
-    // Над каждым закрытым пунктом полосы — своя звезда, волной (v61): сколько привычек, столько звёзд.
-    M.rise(heroEl.querySelectorAll('.seg'), 'var(--on-sun)', { delay: 340, dist: big ? 58 : 44 });
+    const near = !inView(ringsEl) && inView(row), size = { n: big ? 44 : 28, spread: big ? 1.35 : 1, theme }, dist = big ? 58 : 44;
+    if (near) {
+      M.burst(row, colors, { ...size, delay: 160, stars: 'var(--sun-2)' });
+      M.rise([...root.querySelectorAll('main .list-min .check')].filter(inView), 'var(--sun-2)', { delay: 180, dist });
+    } else {
+      pulse(ringsEl, 300);
+      M.burst(ringsEl, colors, { ...size, delay: 320, stars: 'var(--on-sun)' }); // звёзды и фигуры темы (v61)
+      // Над каждым закрытым пунктом полосы — своя звезда, волной (v61): сколько привычек, столько звёзд.
+      M.rise(heroEl.querySelectorAll('.seg'), 'var(--on-sun)', { delay: 340, dist });
+    }
     M.anim(root.querySelector('.topbar .streak'), [{ transform: 'none' }, { transform: 'scale(1.28)' }, { transform: 'none' }],
       { duration: 520, delay: 560, easing: EASE.spring });
   }

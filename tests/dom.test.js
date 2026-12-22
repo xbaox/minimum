@@ -1095,6 +1095,70 @@ test('праздник закрытия дня укладывается в 1,3 �
   b.done();
 });
 
+// Места элементов на экране 428×926: jsdom раскладки не считает — отвечаем за него. Герой закрытого дня выше на grow.
+function layout(a, { grow = 0, sheet = 0 } = {}) {
+  const se = a.doc.documentElement, rows = [...a.rows()];
+  const box = (top, height, left = 0, width = 428) => ({ top, left, width, height, bottom: top + height, right: left + width });
+  a.win.Element.prototype.getBoundingClientRect = function () {
+    const at = y => y - se.scrollTop;
+    if (this.matches('.topbar')) return box(0, 52);
+    if (this.matches('.tabbar')) return box(860, 66);
+    if (this.matches('.sheet-head')) return box(40, 56);
+    if (this.matches('.day-rings')) return box(130 - sheet, 100, 40, 100);
+    if (this.matches('.rings')) return box(at(120), 132, 32, 132);
+    const day = this.closest('.sheet .list-day > .row');
+    if (day) return box(260 - sheet + 62 * [...day.parentNode.children].indexOf(day), 62, 16, 396);
+    const row = this.closest('.list-min > .row');
+    if (!row) return box(0, 0);
+    const top = at(1000 + 62 * rows.indexOf(row) + (a.doc.querySelector('.hero.closed') ? grow : 0));
+    return this.matches('.check') ? box(top + 18, 26, 354, 26) : box(top, 62, 16, 396);
+  };
+  return se;
+}
+const sparks = (log, rise) => log.map(x => x.el).filter(el => el.classList?.contains('spark') && el.classList.contains('spark-rise') === rise).map(el => [el.style.left, el.style.top].join(' '));
+
+test('колец не видно (экран прокручен) — салют из строки, которой коснулись, звёзды над отметками на виду; строка не уезжает из-под пальца (v67)', async () => {
+  const seed = () => stateWith('2026-09-30', 12, { closed: range('2026-09-24', '2026-09-29') });
+  const close = (a, opts, y) => {
+    const se = layout(a, opts), rows = [...a.rows()];
+    se.scrollTop = y;
+    for (const r of rows.slice(0, -1)) r.click();
+    a.motionLog.length = 0;
+    rows.at(-1).click();
+    return se;
+  };
+  // кольца на виду — как раньше: салют от них, прокрутка прежняя
+  const a = await start(WED, { motion: true, storage: seed() });
+  let se = close(a, { grow: 54 }, 0);
+  assert.deepEqual([...new Set(sparks(a.motionLog, false))], ['98px 186px'], 'от колец');
+  assert.equal(se.scrollTop, 0, 'сверху экран не двигаем');
+  a.done();
+  // прокручено: первая строка под шапкой, последняя — на виду; герой закрытого дня вырос на 54
+  const b = await start(WED, { motion: true, storage: seed() });
+  se = close(b, { grow: 54 }, 1010);
+  const n = b.rows().length;
+  assert.equal(se.scrollTop, 1064, 'прокрутка сдвинулась на рост героя — строка на месте');
+  assert.deepEqual([...new Set(sparks(b.motionLog, false))], [`214px ${1000 + 62 * (n - 1) - 1010 + 31}px`], 'из строки под пальцем');
+  assert.ok(sparks(b.motionLog, false).length >= 28);
+  assert.equal(sparks(b.motionLog, true).length, n - 1, 'звезда над каждой отметкой на виду — первая под шапкой');
+  const ends = b.motionLog.map(x => (x.opts?.delay || 0) + (typeof x.opts === 'number' ? x.opts : x.opts?.duration || 0));
+  assert.ok(Math.max(...ends) <= 1300, 'дольше 1,3 с: ' + Math.max(...ends));
+  b.done();
+  // лист дня: кольца уехали под его шапку — тоже из строки
+  for (const [sheet, from] of [[0, '90px 180px'], [200, null]]) {
+    const c = await start(WED, { motion: true, storage: seed() });
+    for (const r of [...c.rows()].slice(0, -1)) r.click();
+    c.click('Прогресс', '.tab');
+    c.cell('30 сентября').click();
+    layout(c, { sheet });
+    const last = c.sheet().querySelector('.list-day .row:not(.done)'), i = [...last.parentNode.children].indexOf(last);
+    c.motionLog.length = 0;
+    last.click();
+    assert.deepEqual([...new Set(sparks(c.motionLog, false))], [from || `214px ${260 - sheet + 62 * i + 31}px`]);
+    c.done();
+  }
+});
+
 test('уезжающий лист и гаснущее подтверждение не принимают касаний', async () => {
   const a = await start(WED, { holdMotion: true, storage: fresh() });
   a.click('Настройки', '.tab');
