@@ -236,7 +236,7 @@ test('первая настройка: привет → минимум → со�
   assert.equal(a.doc.querySelector('main.setup'), null);
   assert.ok(a.doc.querySelector('.tabbar'));
   const S = a.app.state;
-  assert.deepEqual([S.createdAt, S.since, S.ui.setup, S.ui.welcomeSeen, S.ui.news], ['2026-10-26', '2026-10-26', false, true, 'v64']);
+  assert.deepEqual([S.createdAt, S.since, S.ui.setup, S.ui.welcomeSeen, S.ui.news], ['2026-10-26', '2026-10-26', false, true, 'v65']);
   assert.deepEqual(S.sleep.targets, [{ from: '2026-10-26', bed: '23:15' }]); // 7 ч 15 мин до подъёма 6:30
   assert.deepEqual([...a.doc.querySelectorAll('.list-min > .row .name')].map(e => e.textContent), ['Стакан воды', 'Телефон на кухню', 'Чтение']);
   assert.doesNotMatch(a.text(), /Новый минимум|Что нового/);

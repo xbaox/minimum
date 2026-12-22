@@ -25,6 +25,7 @@
   --grabber: #C7C7CC;
   --ring: #8E8E93;
   --track: #E5E5EA;
+  --pic-edge: rgba(0, 0, 0, 0.1);
   --track-2: #E5E5EA;
   --accent: #C81E63;
   --accent-soft: #C81E63;
@@ -99,21 +100,67 @@
   --shadow-knob: 0 3px 8px rgba(0, 0, 0, 0.15), 0 1px 1px rgba(0, 0, 0, 0.06);
   --nb-goal: rgba(94, 92, 230, 0.22);
 
-  /* картины недели группы (v64): небо, чернила слоёв и солнце — одинаковы в обеих темах */
-  --pic-1: linear-gradient(180deg, #3A2488 0%, #7A2A8C 26%, #DB3F6E 47%, #FF8449 60%, #FFC96F 72%);
-  --pic-2: linear-gradient(180deg, #27418F 0%, #6A78D4 26%, #E99BB8 50%, #FFCF9E 72%);
-  --pic-3: linear-gradient(180deg, #1A3078 0%, #1A4F86 30%, #1B8F8B 56%, #6FE0A4 80%);
-  --pic-4: linear-gradient(180deg, #5A2670 0%, #C43F5E 30%, #F58346 56%, #FFD27C 82%);
-  --ink-1: #2A0F5E;
-  --ink-2: #26307A;
-  --ink-3: #0A1F38;
-  --ink-4: #521B49;
-  --ground-1: #5A2A92;
-  --ground-3: #B4D3F4;
-  --disc-1: #FFF1C2;
-  --disc-2: #FFF3D6;
-  --disc-3: #EAF6FF;
-  --disc-4: #FFF0BE;
+  /* картины недели группы (v65): краски и небо — одинаковы в обеих темах */
+  --p-white: #FFFFFF;
+  --p-snow: #EDF4FF;
+  --p-ice: #B9D3F5;
+  --p-foam: #BFE6FF;
+  --p-cream: #FFF1C9;
+  --p-sand: #F5CE93;
+  --p-gold: #FFCB4D;
+  --p-amber: #FFA02B;
+  --p-orange: #F8692E;
+  --p-clay: #C86A3E;
+  --p-red: #E3302F;
+  --p-crimson: #B4132F;
+  --p-wine: #5E0D2A;
+  --p-rose: #EE4C80;
+  --p-pink: #FF9DBD;
+  --p-blush: #FFD3DC;
+  --p-lilac: #B9A2FF;
+  --p-violet: #7546D8;
+  --p-plum: #3B1263;
+  --p-indigo: #29338A;
+  --p-navy: #101F4D;
+  --p-night: #0A1430;
+  --p-blue: #2A68DE;
+  --p-azure: #4FB0F4;
+  --p-teal: #12989A;
+  --p-sea: #0B4C66;
+  --p-mint: #93E6BC;
+  --p-lime: #B7DC57;
+  --p-green: #3FA65A;
+  --p-forest: #0F5142;
+  --p-brown: #7C4527;
+  --p-bark: #3E2118;
+  --p-stone: #8288A6;
+  --pic-ember: linear-gradient(180deg, #3A2488 0%, #7A2A8C 26%, #DB3F6E 47%, #FF8449 60%, #FFC96F 72%);
+  --pic-dawn: linear-gradient(180deg, #27418F 0%, #6A78D4 26%, #E99BB8 50%, #FFCF9E 72%);
+  --pic-aurora: linear-gradient(180deg, #1A3078 0%, #1A4F86 30%, #1B8F8B 56%, #6FE0A4 80%);
+  --pic-dusk: linear-gradient(180deg, #5A2670 0%, #C43F5E 30%, #F58346 56%, #FFD27C 82%);
+  --pic-night: linear-gradient(180deg, #0F1A55 0%, #24348C 44%, #5A55C4 78%, #A58BE8 100%);
+  --pic-midnight: linear-gradient(180deg, #0B1250 0%, #2A1F7A 42%, #7A2F9C 74%, #F0708A 100%);
+  --pic-lantern: linear-gradient(180deg, #6A0E50 0%, #8E1440 30%, #E0432F 58%, #FFB44A 84%);
+  --pic-scarlet: linear-gradient(180deg, #A00D2A 0%, #DE2F2C 52%, #FF7A3A 100%);
+  --pic-magenta: linear-gradient(180deg, #1A0F52 0%, #5A1B7C 42%, #C42C68 74%, #FF8B4E 100%);
+  --pic-violet: linear-gradient(180deg, #1F1570 0%, #4A2BA0 40%, #B04FC0 70%, #FF9CB4 95%);
+  --pic-evening: linear-gradient(180deg, #1C2A78 0%, #5B4BB5 38%, #E2749B 68%, #FFC07A 88%);
+  --pic-candy: linear-gradient(180deg, #6C8CF0 0%, #B9A0F2 45%, #FFC0CF 85%);
+  --pic-frost: linear-gradient(180deg, #4C8DEB 0%, #93C1FA 50%, #FFC2D0 90%);
+  --pic-day: linear-gradient(180deg, #2469DB 0%, #5FA9F5 45%, #A2D9FF 85%);
+  --pic-meadow: linear-gradient(180deg, #2F86E6 0%, #8CCBF8 50%, #FFE79E 88%);
+  --pic-lagoon: linear-gradient(180deg, #1478D4 0%, #3CC0EA 45%, #8DEBCB 80%);
+  --pic-abyss: linear-gradient(180deg, #7FE3F0 0%, #2BA8E0 22%, #1660BE 60%, #0C2F7E 100%);
+  --pic-reef: linear-gradient(180deg, #2CD3DE 0%, #1690D8 40%, #3A4FC4 75%, #5B2FA0 100%);
+  --pic-pond: linear-gradient(180deg, #17A7A0 0%, #0B7C8C 50%, #0B4A72 100%);
+  --pic-rosy: linear-gradient(180deg, #FF8FB3 0%, #FFB6BE 45%, #FFE3A3 88%);
+  --pic-jade: linear-gradient(180deg, #0F7F64 0%, #46B97E 50%, #C4E87A 95%);
+  --pic-desert: linear-gradient(180deg, #EE5A40 0%, #FF8F4A 40%, #FFCB6B 78%);
+  --pic-harvest: linear-gradient(180deg, #8A3B6E 0%, #E4694F 35%, #FFB14F 65%, #FFE08A 90%);
+  --pic-fog: linear-gradient(180deg, #3B5FA8 0%, #8E86D2 35%, #F7A58D 65%, #FFDB9C 90%);
+  --pic-cosmos: linear-gradient(180deg, #1A0D55 0%, #3A1B85 45%, #7B2FA8 78%, #D2558F 100%);
+  --pic-storm: linear-gradient(180deg, #33508F 0%, #5E7FC4 50%, #A7C2F0 100%);
+  --pic-lavender: linear-gradient(180deg, #4B3BA8 0%, #9A5BC8 38%, #F58BA6 68%, #FFD08F 90%);
 
   /* смысловые цвета колец и градиенты — одинаковы в обеих темах */
   --sun-1: #FF6A3D;
@@ -316,6 +363,7 @@
   --five: 22px;
   --pic-row: 42px;
   --pic-row-l: 54px;
+  --pic-row-xl: 72px;
   --pic-row-s: 34px;
   --pic-mini: 148px;
   --sbar-w: 28px;
@@ -379,6 +427,7 @@
     --grabber: #5A5A5E;
     --ring: #6E6E73;
     --track: #2C2C2E;
+    --pic-edge: rgba(255, 255, 255, 0.12);
     --track-2: #3A3A3C;
     --accent: #FF4F8B;
     --accent-soft: #FF6F9F;
@@ -1446,6 +1495,7 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 .pic-card { padding: var(--u12) var(--u16) var(--u16); display: flex; flex-direction: column; gap: var(--u14); }
 .pic-box { --pic-h: var(--pic-row); display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--u6); }
 .pic-box.few { --pic-h: var(--pic-row-l); }
+.pic-box.pair { --pic-h: var(--pic-row-xl); } /* вдвоём рядов мало — плитки выше, чтобы картина вошла целиком */
 .pic-box.many { --pic-h: var(--pic-row-s); }
 .pic-days { grid-column: 2; display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); justify-items: center; }
 .pic-wd { display: grid; place-items: center; width: var(--u20); height: var(--u20); border-radius: 50%; font-size: var(--fs-cap); font-weight: 600; color: var(--text-2); }
@@ -1453,28 +1503,14 @@ button.race-row.win:active { background: var(--g-sunset); opacity: 0.9; }
 .pic-wd.all { background: var(--g-sunset); color: var(--on-sun); }
 .pic-faces, .pic { display: grid; grid-auto-rows: var(--pic-h); align-items: center; }
 .pic { position: relative; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: stretch; }
-.pic-1 { --pic: var(--pic-1); --ink: var(--ink-1); --disc: var(--disc-1); --ground: var(--ground-1); }
-.pic-2 { --pic: var(--pic-2); --ink: var(--ink-2); --disc: var(--disc-2); }
-.pic-3 { --pic: var(--pic-3); --ink: var(--ink-3); --disc: var(--disc-3); --ground: var(--ground-3); }
-.pic-4 { --pic: var(--pic-4); --ink: var(--ink-4); --disc: var(--disc-4); }
-.pic-bg { position: absolute; top: var(--u1); left: var(--u1); width: calc(100% - var(--u2)); height: calc(100% - var(--u2)); background: var(--pic); }
-.pic-bg path { fill: var(--ink); }
-.pic-bg .pl-disc, .pic-bg .pl-glow, .pic-bg .pl-glow-2, .pic-bg .pl-snow, .pic-bg .pl-veil { fill: var(--disc); }
-.pic-bg .pl-ground { fill: var(--ground); }
-.pl-glow { opacity: 0.2; }
-.pl-glow-2 { opacity: 0.14; }
-.pl-snow { opacity: 0.75; }
-.pl-veil { opacity: 0.22; }
-.pl-far { opacity: 0.26; }
-.pl-mid { opacity: 0.5; }
-.pl-near, .pl-line { opacity: 0.9; }
-.pic-bg .pl-line, .pic-bg .pl-light { fill: none; stroke: var(--ink); stroke-width: 3.4; stroke-linecap: round; stroke-linejoin: round; }
-.pic-bg .pl-light { stroke: var(--disc); stroke-width: 5; opacity: 0.6; }
+.pic-bg { position: absolute; top: var(--u1); left: var(--u1); width: calc(100% - var(--u2)); height: calc(100% - var(--u2)); }
+.pic-bg path { stroke-linecap: round; stroke-linejoin: round; }
 .pic-c { position: relative; clip-path: inset(calc(var(--u1) * -1)); } /* рамки соседей внахлёст — без просветов на дробных пикселях */
 .pic-c::before { content: ""; position: absolute; z-index: 1; inset: var(--u2); border-radius: var(--r-tile); box-shadow: 0 0 0 var(--u12) var(--cell); }
 /* крышка — на пиксель больше окна и под рамкой: край окна мягкий, картина по нему не проступает */
 .pic-c > i { position: absolute; inset: var(--u1); border-radius: var(--r-tile); background: var(--track); transition: opacity var(--t-slow) var(--e-out), transform var(--t-slow) var(--e-out); }
 .pic-c.closed > i { opacity: 0; transform: scale(0.4); }
+.pic-c.closed::before { box-shadow: 0 0 0 var(--u12) var(--cell), inset 0 0 0 var(--hair) var(--pic-edge); } /* белый снег на белой карточке — плитка всё равно видна */
 .pic-c.future > i { opacity: 0.86; } /* день ещё впереди — картина чуть просвечивает */
 .pic-c.pending > i { opacity: 0.86; }
 .pic-c.pending::before { box-shadow: 0 0 0 var(--u12) var(--cell), inset 0 0 0 var(--bw) var(--ring); }

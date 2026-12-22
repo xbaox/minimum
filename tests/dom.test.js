@@ -141,7 +141,7 @@ test('первый старт со старыми ключами: стёрто, 
   assert.doesNotMatch(a.text(), /На неделе/);
   assert.equal(a.doc.querySelectorAll('.tile svg path').length >= 5, true); // значки, а не эмодзи
   assert.doesNotMatch(a.text(), /Новый минимум|Что нового/); // настройка уже всё объяснила
-  assert.equal(a.app.state.ui.news, 'v64');
+  assert.equal(a.app.state.ui.news, 'v65');
   const b = await reboot(a);
   assert.doesNotMatch(b.text(), /Новый минимум|Что нового/);
   assert.equal(b.doc.querySelector('main.setup'), null);
@@ -157,7 +157,7 @@ test('«Что нового» — один раз для тех, кто уже �
   off.done();
   const a = await start(WED, { cloud: fakeSupabase(), storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v57', lastExport: '' } }) });
   assert.match(a.text(), /Что нового/);
-  assert.equal(a.doc.querySelectorAll('.news li').length, 9);
+  assert.equal(a.doc.querySelectorAll('.news li').length, 10);
   assert.match(a.text(), /«Кто я»: у привычки — своё «я»/);
   assert.match(a.text(), /«План на завтра» — прямо здесь/);
   assert.match(a.text(), /Не каждый день\?/);
@@ -173,6 +173,14 @@ test('«Что нового» — один раз для тех, кто уже �
   assert.deepEqual([...c.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 14)), ['«Что помогает»', 'День после про']);
   assert.equal(c.all('.news-acts button').map(x => x.textContent).join('|'), 'Понятно');
   c.done();
+  // видевший v64 — одна строка про картины недели, а без сервера друзей и её нет
+  const seen = () => stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v64', lastExport: '' } });
+  const d = await start(WED, { cloud: fakeSupabase(), storage: seen() });
+  assert.deepEqual([...d.doc.querySelectorAll('.news li')].map(li => li.textContent.slice(0, 13)), ['Картин недели']);
+  d.done();
+  const e = await start(WED, { storage: seen() });
+  assert.doesNotMatch(e.text(), /Что нового/);
+  e.done();
 });
 
 test('в разметке нет текста «null», «undefined», «NaN» — на вкладках, в листах и подтверждениях', async () => {
@@ -1374,7 +1382,7 @@ test('«Кто я»: «Кем становлюсь» на «Прогрессе»
   const b = await start(WED, { storage: stateWith('2026-09-30', 3, { ui: { welcomeSeen: true, news: 'v60', lastExport: '' } }) });
   b.click('Выбрать «я»', '.news-acts button');
   assert.equal(sp(b.sheet().querySelector('.sheet-title').textContent), 'Кто я');
-  assert.equal(b.app.state.ui.news, 'v64', 'новость прочитана');
+  assert.equal(b.app.state.ui.news, 'v65', 'новость прочитана');
   b.click('Готово', '.sheet-act');
   await wait(10);
   b.click('Прогресс', '.tab');

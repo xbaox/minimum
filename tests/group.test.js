@@ -419,7 +419,12 @@ test('картина недели: ряд — человек, плитка — �
   ]);
   assert.match(a.text(), /Картина неделиещё 5 дней/i);
   assert.match(a.say('.pic-card .stats'), /4 из 14кусочков1день все вместе\d+прошлая неделя/);
-  assert.match(sp(a.q('.pic-box').getAttribute('aria-label')), /открыто 4 из 14\. Саша — 3 дня, Бао — 1 день/);
+  assert.match(sp(a.q('.pic-box').getAttribute('aria-label')), /^Картина недели «Зонтики под дождём»: открыто 4 из 14\. Саша — 3 дня, Бао — 1 день/);
+  assert.match(a.text(), /«Зонтики под дождём»\. Закрытый день открывает свой кусочек/);
+  assert.match(a.q('.pic-box').className, /\bpair\b/, 'вдвоём плитки выше — картина входит целиком');
+  const paths = a.all('.pic-bg path');
+  assert.ok(paths.length > 20 && paths.every(p => /^(fill|fill:none;stroke):var\(--p-[a-z]+\)/.test(p.getAttribute('style'))), 'слои картины — красками из токенов');
+  assert.match(a.q('.pic-bg').getAttribute('style'), /^background:var\(--pic-storm\)$/);
   const scene = a.q('.pic').className;
   a.done();
   // понедельник 26-го: вся прошлая неделя, у обоих закрыта
@@ -435,6 +440,7 @@ test('картина недели: ряд — человек, плитка — �
   const c = await start(next(27, '2026-10-27'), { when: at(27) });
   await c.tab('Друзья');
   assert.notEqual(c.q('.pic').className, scene);
+  assert.match(sp(c.text()), /«Тыквы и полная луна» — к Хэллоуину\. Закрытый день/);
   assert.match(c.text(), /ещё 6 дней/);
   c.done();
 });

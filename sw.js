@@ -9,6 +9,7 @@ const ASSETS = [
   './domain.js',
   './store.js',
   './icons.js',
+  './pictures.js',
   './share.js',
   './cloud.js',
   './log.js',

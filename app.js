@@ -3,7 +3,8 @@
 // Пользовательский текст попадает в разметку только текстовыми узлами.
 
 import * as D from './domain.js';
-import { ICONS, ICON_GROUPS, UI as G, PICTURES } from './icons.js';
+import { ICONS, ICON_GROUPS, UI as G } from './icons.js';
+import { PICTURES, pictureOf, captionOf } from './pictures.js';
 import { createDOM, EASE } from './dom.js';
 import { createStore, requestPersist, shareOrDownload, parseImport } from './store.js';
 import {
@@ -43,7 +44,7 @@ const WELCOME = (n, now, goal) =>
   `${n ? `${n}${NB}${plural(n, ['пункт', 'пункта', 'пунктов'])}, одинаковых каждый день — поменяй их под себя в${NB}Настройках.` : 'Минимум пока пуст — пункты добавишь ниже: из подсказок или свои.'} Сон — шагами от ${dur(now)} к${NB}${dur(goal)}: шаг выбираешь на итогах недели или в${NB}Настройках.`;
 // «Что нового» — один раз для тех, кто уже пользовался; новичок видит первую настройку. Строка помнит свою версию:
 // видевший новости v61 получит только новое, пришедший с более старой — всё. true — про друзей: без их сервера не показываем.
-const NEWS_ID = 'v64';
+const NEWS_ID = 'v65';
 const NEWS = [
   ['v61', '«Кто я»: у привычки — своё «я» («спортивный человек», «человек слова» или своё), и каждая отметка становится голосом за него. Закрытый день — голос за главное «я» дня, а круглое число голосов — 10, 25, 50, 100… — с салютом'],
   ['v61', '«План на завтра» — прямо здесь: с вечера до шести дел по важности, утром — галочки по порядку. Карточка «План» — если такой пункт есть в минимуме (он есть в подсказках); план составлен — пункт отметится сам'],
@@ -54,6 +55,7 @@ const NEWS = [
   ['v64', 'Новая привычка друга приходит сюда карточкой: можно взять себе или дать пять. У одинаковых привычек видно, кто сегодня уже сделал', true],
   ['v64', '«Что помогает» — на «Прогрессе»: как сон связан с закрытым днём и какой пункт мешает чаще других'],
   ['v64', 'День после пропуска — тоже победа и празднуется крупнее'],
+  ['v65', 'Картин недели у группы теперь 56 — на каждую неделю года своя. К праздникам — особые, а на китайский Новый год сразу четыре', true],
 ];
 const newsSince = (seen, friends) => {
   const v = id => +String(id).replace(/\D/g, '') || 0;
@@ -2738,13 +2740,14 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   }
 
   // Плитки над пейзажем: rows — по человеку, семь дней. Рамка плитки — цветом карточки, поэтому картина видна кусочками.
-  function pictureGrid(rows, scene, attrs = {}) {
-    const [, layers] = PICTURES[scene];
-    return h('div', { ...attrs, class: `pic pic-${scene + 1}` + (attrs.class ? ` ${attrs.class}` : ''), style: `--rows:${rows.length}` },
-      svg('svg', { class: 'pic-bg', viewBox: '0 0 700 420', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': 'true' }, layers.map(([cls, d]) => svg('path', { class: `pl-${cls}`, d }))),
+  const drawn = {}; // слои картины собираются из кистей один раз, а экран перерисовывается часто
+  function pictureGrid(rows, id, attrs = {}) {
+    const [, sky, draw] = PICTURES[id], layers = (drawn[id] ||= draw());
+    return h('div', { ...attrs, class: `pic pic-${id}` + (attrs.class ? ` ${attrs.class}` : ''), style: `--rows:${rows.length}` },
+      svg('svg', { class: 'pic-bg', style: `background:var(--pic-${sky})`, viewBox: '0 0 700 420', preserveAspectRatio: 'xMidYMid slice', 'aria-hidden': 'true' },
+        layers.map(([paint, d, o = 1, w = 0]) => svg('path', { d, opacity: o < 1 ? o : null, style: w ? `fill:none;stroke:var(--p-${paint});stroke-width:${w}` : `fill:var(--p-${paint})` }))),
       rows.map((r, y) => r.map((st, x) => h('span', { class: `pic-c ${st}` }, h('i', { 'data-d': String(x + y) })))));
   }
-  const PICTURE_FROM = '2026-01-05'; // понедельник, с которого картины идут по кругу
 
   function pictureCard(list) {
     const views = list.map(p => p.view), mon = D.weekStart(today), wd = D.weekday(today);
@@ -2753,24 +2756,24 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     const old = !!from && D.logicalDate(new Date(from)) < mon;
     const prev = groupWeek(views, D.addDays(mon, -7)), results = wd === 0 && old && prev.closed > 0;
     const monday = results ? D.addDays(mon, -7) : mon, w = results ? prev : groupWeek(views, mon);
-    const scene = Math.floor(D.diffDays(PICTURE_FROM, monday) / 7) % PICTURES.length;
+    const id = pictureOf(monday), caption = captionOf(id);
     const all = w.all.filter(Boolean).length;
-    const label = `Картина недели — ${PICTURES[scene][0]}: открыто ${w.closed} из ${w.can}. ` +
+    const label = `Картина недели ${caption}: открыто ${w.closed} из ${w.can}. ` +
       list.map((p, i) => `${p.name} — ${days(w.rows[i].filter(st => st === 'closed').length)}`).join(', ');
     return [
       secH('h-pic', 'Картина недели', h('span', { class: 'sec-aside' }, results ? weekRange(monday) : wd === 6 ? 'последний день' : `ещё ${days(7 - wd)}`)),
       h('section', { key: 'pic', class: 'group pic-card', 'data-flip': '' },
-        h('div', { class: 'pic-box' + (list.length > 5 ? ' many' : list.length < 4 ? ' few' : ''), role: 'img', 'aria-label': label, 'data-reveal': '' },
+        h('div', { class: 'pic-box' + (list.length > 5 ? ' many' : list.length < 3 ? ' pair' : list.length < 4 ? ' few' : ''), role: 'img', 'aria-label': label, 'data-reveal': '' },
           h('div', { class: 'pic-days' }, WDL.map((l, i) => h('span', { class: 'pic-wd' + (w.all[i] ? ' all' : '') + (!results && i === wd ? ' today' : '') }, l))),
           h('div', { class: 'pic-faces' }, list.map(p => h('span', { key: p.id, class: 'pic-face' }, avatar(p.name, p.code, 'avatar-s', p.color)))),
-          pictureGrid(w.rows, scene, { key: `pic-${monday}`, 'data-stagger': 'open', 'data-stagger-sel': '.closed > i', 'data-step': '55' })),
+          pictureGrid(w.rows, id, { key: `pic-${monday}`, 'data-stagger': 'open', 'data-stagger-sel': '.closed > i', 'data-step': '55' })),
         h('div', { class: 'stats' },
           stat(`${w.closed} из ${w.can}`, 'кусочков'),
           all > 0 && stat(String(all), `${plural(all, ['день', 'дня', 'дней'])} все вместе`),
           !results && old && prev.closed > 0 && stat(String(prev.closed), 'прошлая неделя'))),
       h('p', { key: 'pic-foot', class: 'sec-foot', 'data-flip': '' }, results
-        ? `Новая картина — завтра. Вчерашний день ещё можно доотметить до${NB}${D.DAY_START_HOUR}:00.`
-        : 'Закрытый день открывает свой кусочек. На следующей неделе — другая картина.'),
+        ? `${caption}. Новая картина — завтра, а вчерашний день ещё можно доотметить до${NB}${D.DAY_START_HOUR}:00.`
+        : `${caption}. Закрытый день открывает свой кусочек, на следующей неделе — другая картина.`),
     ];
   }
 
@@ -2791,7 +2794,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
     return [
       secH('h-group', 'Группа'),
       h('section', { key: 'g-promo', class: 'hero join', 'data-flip': '' },
-        h('div', { class: 'g-art', 'aria-hidden': 'true' }, groupRing(demo), pictureGrid(tiles, 0, { class: 'mini-pic' })),
+        h('div', { class: 'g-art', 'aria-hidden': 'true' }, groupRing(demo), pictureGrid(tiles, 'sea', { class: 'mini-pic' })),
         h('p', { class: 'join-title' }, 'Закрывайте дни вместе'),
         h('p', { class: 'join-text' }, `До ${GROUP_MAX} человек по одному коду: общее кольцо дня, картина недели, а новая привычка каждого — у всех на «Сегодня».`),
         h('button', { class: 'btn-primary in-card', onclick: openGroupNew }, 'Создать группу'),

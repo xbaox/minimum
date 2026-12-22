@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { COLORS } from '../domain.js';
+import { PICTURES } from '../pictures.js';
 
 const CSS = readFileSync(new URL('../styles.css', import.meta.url), 'utf8');
 const noComments = CSS.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -163,19 +164,19 @@ test('карточка «Новое у друзей» (v64): текст ≥ 4.5:
   }
 });
 
-test('картины недели (v64): у каждой своё небо, чернила и свет; открытый кусочек не путается с крышкой в обеих темах', () => {
-  const icons = readFileSync(new URL('../icons.js', import.meta.url), 'utf8');
-  const n = [...icons.slice(icons.indexOf('export const PICTURES')).matchAll(/^  \['/gm)].length;
-  assert.ok(n >= 4, 'картин ' + n);
-  for (let i = 1; i <= n; i++) {
-    assert.match(noComments, new RegExp(`\\.pic-${i}\\s*\\{[^}]*--pic:\\s*var\\(--pic-${i}\\)`));
-    for (const k of ['pic-', 'ink-', 'disc-']) assert.ok(light[k + i], k + i);
-    const stops = light['pic-' + i].match(/#[0-9a-f]{6}/gi);
-    for (const [name, t] of themes) for (const c of stops) {
-      const [r, g, b] = [1, 3, 5].map(j => parseInt(c.slice(j, j + 2), 16));
-      const vivid = Math.max(r, g, b) - Math.min(r, g, b); // крышка серая — кусочек цветной
-      assert.ok(vivid >= 60, `${name}, картина ${i}: ${c} почти серый`);
-      assert.ok(contrast(c, t.track) >= 1.15 || vivid >= 90, `${name}, картина ${i}: ${c} сливается с крышкой`);
-    }
+test('картины недели (v65): небо и краски — только токены, лишних нет; открытый кусочек не путается с крышкой в обеих темах', () => {
+  const skies = new Set(), paints = new Set();
+  for (const [id, [, sky, draw]] of Object.entries(PICTURES)) {
+    assert.match(light['pic-' + sky] || '', /^linear-gradient\(180deg, /, `${id}: небо ${sky}`);
+    skies.add(sky);
+    for (const [paint] of draw()) { assert.match(light['p-' + paint] || '', /^#[0-9a-f]{6}$/i, `${id}: краска ${paint}`); paints.add(paint); }
+  }
+  const unused = Object.keys(light).filter(k => (k.startsWith('p-') && !paints.has(k.slice(2))) || (/^pic-/.test(k) && /gradient/.test(light[k]) && !skies.has(k.slice(4))));
+  assert.deepEqual(unused, [], 'краска или небо без картины');
+  for (const sky of skies) for (const c of light['pic-' + sky].match(/#[0-9a-f]{6}/gi)) {
+    const [r, g, b] = [1, 3, 5].map(j => parseInt(c.slice(j, j + 2), 16));
+    const vivid = Math.max(r, g, b) - Math.min(r, g, b); // крышка серая — кусочек цветной
+    assert.ok(vivid >= 60, `${sky}: ${c} почти серый`);
+    for (const [name, t] of themes) assert.ok(contrast(c, t.track) >= 1.15 || vivid >= 90, `${name}, ${sky}: ${c} сливается с крышкой`);
   }
 });
