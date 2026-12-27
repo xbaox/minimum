@@ -144,7 +144,8 @@ function base64url(bytes) {
 // url, key, fetch подменяются в тестах и превью.
 // paused() → true — снимок не уходит (идёт первая настройка: полунастроенный телефон друзьям не показываем),
 // друзья и запросы при этом работают.
-export function createCloud({ win, idb, getState, now = () => new Date(), onChange = () => {}, paused = () => false, url = SUPABASE_URL, key = SUPABASE_KEY, fetch: fetchFn } = {}) {
+// onInbox(пункты) → [{ id, result }] — пункты от Claude (v68): приложение добавляет их себе и говорит, что вышло.
+export function createCloud({ win, idb, getState, now = () => new Date(), onChange = () => {}, paused = () => false, onInbox = () => [], url = SUPABASE_URL, key = SUPABASE_KEY, fetch: fetchFn } = {}) {
   const enabled = !!(url && key);
   let ls;
   try {
@@ -292,7 +293,23 @@ export function createCloud({ win, idb, getState, now = () => new Date(), onChan
         fail(e);
       }
       onChange();
-    }).then(() => logSync());
+    }).then(() => logSync()).then(() => inbox());
+  }
+
+  // Пункты от Claude (v68): только у владельца дневника (daily.on) и только при живой связи. Забрали → приложение
+  // добавило → ответили. Ответ не дошёл — пункт придёт снова, а id у него тот же: копии не будет.
+  function inbox() {
+    return serial(async () => {
+      if (!joined() || paused() || daily.on !== 'on' || status !== 'ok') return;
+      try {
+        const r = await rpc('minimum_inbox', { p_secret: doc.secret, p_done: [] });
+        const done = onInbox(list(r?.items, v => ({ ...v, id: str(v.id, 64) })));
+        if (done.length) await rpc('minimum_inbox', { p_secret: doc.secret, p_done: done });
+      } catch (e) {
+        // Ящика на сервере ещё нет (404) или он ответил ошибкой — друзьям и дневнику это не мешает.
+        if (e instanceof CloudError && ['offline', 'down', 'lost'].includes(e.kind)) fail(e);
+      }
+    });
   }
 
   // Дневник для Daily (v63): дни, которые изменились с прошлой отправки, — пачками в minimum_log.

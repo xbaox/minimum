@@ -225,6 +225,31 @@ export function restoreItem(s, id) {
   return true;
 }
 
+// Пункт от Claude (v68, решение владельца): из ящика на сервере (supabase/inbox.sql) — в минимум или в счётчики.
+// → added | restored (убранный раньше вернулся с историей) | exists | full (11-й пункт — решает владелец) | bad,
+// '' — ещё рано: день не наступил или сегодня уже закрыто (новый пункт открыл бы его заново).
+// id пункта — id из ящика: ответ серверу потерялся — повтор копии не даст.
+export function takeInbox(s, v, today) {
+  const weekly = v?.kind === 'weekly', c = cleanFields(v || {}, weekly);
+  if (!c || badId(v.id)) return 'bad';
+  if (findItem(s, v.id)) return 'added';
+  const key = habitKey(c.name), same = i => habitKey(i.name) === key;
+  if ([...s.items, ...s.weekly].some(i => !i.archivedAt && same(i))) return 'exists';
+  if (isDate(v.start) && v.start > today) return '';
+  if (!weekly && status(s, today, today) === 'closed') return '';
+  if (!weekly && activeItems(s).length >= MAX_DAILY) return 'full';
+  const list = weekly ? s.weekly : s.items;
+  const old = list.find(same);
+  const item = old || { id: v.id, ...c, addedAt: today, archivedAt: null };
+  if (old) {
+    Object.assign(old, c, { archivedAt: null, note: c.note || old.note, who: c.who || old.who });
+    list.splice(list.indexOf(old), 1);
+  }
+  const k = v.after ? list.findIndex(i => !i.archivedAt && habitKey(i.name) === habitKey(v.after)) : -1;
+  list.splice(k < 0 ? list.length : k + 1, 0, item);
+  return old ? 'restored' : 'added';
+}
+
 // ---------- разделы (v58): «Работа», «Хобби» и свои. Отдельно от минимума: план дня, серия, кольца и итоги
 // их не видят; друзьям — только открытые. Отметка пункта — дата в secMarks; пропусков нет — раздел не обязательство.
 // «Что сделано» (v60) — отметка дня самого раздела и запись одной строкой, без пунктов: secDays[id][дата] = текст

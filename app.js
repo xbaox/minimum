@@ -160,7 +160,7 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
   requestPersist(win.navigator);
   // Друзья: снимок прогресса уходит в Supabase; без адреса и ключа вкладки нет.
   // Пока идёт первая настройка, снимок не уходит ни одним путём (фон, возврат, опрос, видимость пункта).
-  const cloud = createCloud({ win, idb, getState: () => S, now, onChange: () => cloudChanged(), paused: () => !!S?.ui.setup, ...cloudOpts });
+  const cloud = createCloud({ win, idb, getState: () => S, now, onChange: () => cloudChanged(), paused: () => !!S?.ui.setup, onInbox: list => takeInbox(list), ...cloudOpts });
   const tabs = () => (cloud.enabled ? [TABS[0], TABS[1], TAB_FRIENDS, TABS[2]] : TABS);
 
   // ---------- мелкие детали разметки
@@ -244,6 +244,26 @@ export async function boot({ win = window, now = () => new Date(), idb = win.ind
       M.done(M.anim(el, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'translateY(16px)' }],
         { duration: 220, easing: EASE.in, fill: 'forwards' })).then(go);
     }, 2400);
+  }
+
+  // Пункты от Claude (v68) — сами, с подсказкой внизу. Открыт лист или барабан — подождут следующей синхронизации.
+  function takeInbox(list) {
+    if (!list.length || ui.sheet || ui.alert || closing || ui.alertClosing || pickerOpen() || stale()) return [];
+    const out = [], names = [];
+    for (const v of list) {
+      const result = D.takeInbox(S, v, today);
+      if (!result) continue;
+      out.push({ id: v.id, result });
+      if (result !== 'added' && result !== 'restored') continue;
+      const it = D.findItem(S, v.id) || [...S.items, ...S.weekly].find(i => !i.archivedAt && D.habitKey(i.name) === D.habitKey(v.name));
+      if (v.shared === false) cloud.setHidden(it.id, true); // до сохранения: первый же снимок его скрывает
+      names.push(`«${it.name}»`);
+    }
+    if (names.length) {
+      commit();
+      toast(`Claude добавил ${names.join(', ')}`);
+    }
+    return out;
   }
 
   // Родной барабан времени: пока поле в фокусе, выбор ждёт его закрытия — iOS закрыл бы барабан на полпути.

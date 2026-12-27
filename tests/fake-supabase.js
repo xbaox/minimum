@@ -7,7 +7,7 @@ const CODE_RE = /^[2-9A-HJ-NP-Z]{5}$/;
 const GROUP_FULL = 8;
 
 export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publishable_demo', now = () => new Date() } = {}) {
-  const profiles = [], links = [], attempts = [], calls = [], groups = [], members = [], fives = [];
+  const profiles = [], links = [], attempts = [], calls = [], groups = [], members = [], fives = [], inbox = [];
   const days = new Map(); // дневник для Daily: «id профиля|дата» → строка (профиль удалят — строки остаются)
   let mode = 'up', seq = 0, rnd = 12345;
   const iso = () => now().toISOString();
@@ -43,7 +43,7 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
   const ARGS = {
     minimum_join: ['p_secret', 'p_name'], minimum_publish: ['p_secret', 'p_snapshot'], minimum_sync: ['p_secret', 'p_snapshot'],
     minimum_request: ['p_secret', 'p_code'], minimum_accept: ['p_secret', 'p_id'], minimum_remove: ['p_secret', 'p_id'],
-    minimum_rename: ['p_secret', 'p_name'], minimum_leave: ['p_secret'], minimum_log: ['p_secret', 'p_days'],
+    minimum_rename: ['p_secret', 'p_name'], minimum_leave: ['p_secret'], minimum_log: ['p_secret', 'p_days'], minimum_inbox: ['p_secret', 'p_done'],
     minimum_group_create: ['p_secret', 'p_name'], minimum_group_peek: ['p_secret', 'p_code'], minimum_group_join: ['p_secret', 'p_code'],
     minimum_group_leave: ['p_secret'], minimum_group_rename: ['p_secret', 'p_name'], minimum_group_remove: ['p_secret', 'p_id'],
     minimum_five: ['p_secret', 'p_id', 'p_item'],
@@ -206,6 +206,16 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
       for (const [d, r] of list) days.set(`${p.id}|${d}`, { ...r, updatedAt: iso() });
       return { on: true, n: list.length };
     },
+    // Пункты от Claude (v68): ответ телефона и то, что ещё ждёт.
+    minimum_inbox({ p_secret, p_done }) {
+      const p = auth(p_secret);
+      if (!p.daily) return { on: false, items: [] };
+      for (const d of Array.isArray(p_done) ? p_done : []) {
+        const x = inbox.find(i => i.id === d.id && i.profile === p.id && !i.result);
+        if (x && ['added', 'restored', 'exists', 'full', 'bad'].includes(d.result)) x.result = d.result;
+      }
+      return { on: true, items: inbox.filter(i => i.profile === p.id && !i.result).slice(0, 20).map(i => ({ ...i.item, id: i.id, start: i.start })) };
+    },
     minimum_group_create({ p_secret, p_name }) {
       const p = auth(p_secret), name = groupName(p_name);
       if (!name) fail('bad_name');
@@ -304,8 +314,15 @@ export function fakeSupabase({ url = 'https://demo.supabase.co', key = 'sb_publi
     return g;
   }
 
+  // Claude кладёт пункт (minimum.add_item): проверка полей — в supabase/inbox.sql.
+  function addItem(p, item, start) {
+    const x = { id: uuid(), profile: p.id, item, start, result: null };
+    inbox.push(x);
+    return x;
+  }
+
   const api = {
-    url, key, fetch, calls, profiles, links, days, groups, members, fives, addProfile, befriend, gather, enter: join, rejectSnapshots: false, groupsOn: true,
+    url, key, fetch, calls, profiles, links, days, groups, members, fives, inbox, addItem, addProfile, befriend, gather, enter: join, rejectSnapshots: false, groupsOn: true,
     get mode() {
       return mode;
     },
